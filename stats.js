@@ -116,17 +116,6 @@ function getStaffRank(guild, memberId, config, data) {
   return list.findIndex((x) => x.id === memberId);
 }
 
-function buildWarningsList(rec, config) {
-  const target = config.scoring.dailyPercentTarget ?? 100;
-  const warnings = [];
-  const failedDays = (rec.dayHistory || []).filter((d) => d.percent < target).length;
-  if (failedDays > 0) warnings.push(`Niewyrobiona norma w historii: ${failedDays} dni`);
-  if (rec.totalPercent < target && (rec.ticketMessages > 0 || rec.ticketsClosed > 0)) {
-    warnings.push(`Dzisiejsza norma poniżej ${target}%`);
-  }
-  return warnings.length ? warnings.map((w) => `• ${w}`).join('\n') : '• Brak';
-}
-
 async function checkScheduledResets(guild, config) {
   const now = new Date();
   const p = getWarsawParts(now);
@@ -214,7 +203,9 @@ async function syncAdminBoard(guild, member, config) {
   if (!channels) return;
 
   const marker = `combo-stats:${member.id}`;
-  const matching = channels.filter((ch) => ch && ch.type === ChannelType.GuildText && ch.parentId === catId && ch.topic === marker);
+  const matching = channels.filter(
+    (ch) => ch && ch.type === ChannelType.GuildText && ch.parentId === catId && ch.topic === marker
+  );
 
   if (!isStaff(member, config)) {
     for (const [, ch] of matching) await ch.delete().catch(() => {});
@@ -227,14 +218,21 @@ async function syncAdminBoard(guild, member, config) {
     else await ch.delete().catch(() => {});
   }
 
-  const safeName = `staty-${member.user.username}`.toLowerCase().replace(/[^a-z0-9-_]/g, '').slice(0, 90) || `staty-${member.id}`;
+  const safeName =
+    `staty-${member.user.username}`
+      .toLowerCase()
+      .replace(/[^a-z0-9-_]/g, '')
+      .slice(0, 90) || `staty-${member.id}`;
   if (!primary) {
     const overwrites = [
       { id: guild.id, deny: [PermissionsBitField.Flags.ViewChannel] },
       { id: member.id, allow: [PermissionsBitField.Flags.ViewChannel, PermissionsBitField.Flags.ReadMessageHistory] }
     ];
     for (const rId of config.roles.moderationBypassIds) {
-      overwrites.push({ id: rId, allow: [PermissionsBitField.Flags.ViewChannel, PermissionsBitField.Flags.ReadMessageHistory] });
+      overwrites.push({
+        id: rId,
+        allow: [PermissionsBitField.Flags.ViewChannel, PermissionsBitField.Flags.ReadMessageHistory]
+      });
     }
     primary = await guild.channels
       .create({
@@ -255,7 +253,6 @@ async function syncAdminBoard(guild, member, config) {
   const rec = ensureUser(data, member.id);
   recalc(rec, config);
 
-  const target = config.scoring.dailyPercentTarget ?? 100;
   const rankIdx = getStaffRank(guild, member.id, config, data);
   const isTopAdmin = rankIdx === 0 && rec.points > 0;
 
@@ -266,8 +263,7 @@ async function syncAdminBoard(guild, member, config) {
     .setDescription(
       `${isTopAdmin ? '**JESTEŚ NAJLEPSZYM ADMINISTRATOREM Brawo!**\n\n' : ''}` +
         `Dzisiaj wysłałeś **${rec.ticketMessages}** pomocnych wiadomości oraz zamknąłeś **${rec.ticketsClosed}** tickety!\n` +
-        `Wyrobiłeś dzisiaj **${rec.totalPercent}%** normy! (cel: ${target}%)\n\n` +
-        `**Obciążenia:**\n${buildWarningsList(rec, config)}\n\n` +
+        `Wyrobiłeś dzisiaj **${rec.totalPercent}%** normy!\n\n` +
         `🏆 Posiadasz: **${rec.points}** punktów\n\n` +
         `**Kalendarz normy**\n${buildNormCalendar(rec, config)}`
     )
