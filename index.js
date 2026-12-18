@@ -243,7 +243,7 @@ client.once('clientReady', async () => {
     if (!g) return;
     await STATS.checkScheduledResets(g, config);
     await STATS.syncTopsBoard(g, config);
-  }, 180 * 1000);
+  }, 30 * 1000);
 });
 
 client.on('guildMemberAdd', async (m) => {
@@ -421,11 +421,25 @@ client.on('messageUpdate', (o, n) =>
   )
 );
 
+const ignoredStatsChannels = new Set(
+  [
+    config.channels.generalLogs,
+    config.channels.ticketLogs,
+    config.channels.topsChannel,
+    config.channels.welcome
+  ].filter(Boolean)
+);
+
 client.on('messageCreate', async (msg) => {
   if (!msg.guild || msg.author.bot) return;
 
+  const isStatsChannel =
+    msg.channel.parentId === config.channels.statsCategory ||
+    msg.channel.topic?.startsWith('combo-stats:');
+
   if (
-    msg.channel.topic?.startsWith('ticket:') &&
+    !isStatsChannel &&
+    !ignoredStatsChannels.has(msg.channel.id) &&
     msg.member &&
     config.roles.staffIds.some((id) => msg.member.roles.cache.has(id))
   ) {
