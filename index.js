@@ -101,7 +101,17 @@ const commands = [
     .setName('wyniki')
     .setDescription('Wyślij wynik i spinguj gracza')
     .addUserOption((o) => o.setName('gracz').setDescription('Gracz do spingowania').setRequired(true))
-    .addStringOption((o) => o.setName('wynik').setDescription('Np. Wygrana / 3:1 / Awans').setRequired(true))
+    .addStringOption((o) =>
+      o
+        .setName('status')
+        .setDescription('Status wyniku')
+        .setRequired(true)
+        .addChoices(
+          { name: '✅ Przyjęte', value: 'przyjete' },
+          { name: '❌ Odrzucone', value: 'odrzucone' }
+        )
+    )
+    .addStringOption((o) => o.setName('wynik').setDescription('Np. 3:1 / Awans / Powód').setRequired(true))
     .addStringOption((o) => o.setName('opis').setDescription('Dodatkowy opis').setRequired(false))
     .setDefaultMemberPermissions(PermissionsBitField.Flags.ManageMessages),
   new SlashCommandBuilder()
@@ -341,18 +351,37 @@ client.on('interactionCreate', async (i) => {
 
     if (i.isChatInputCommand() && i.commandName === 'wyniki') {
       const targetUser = i.options.getUser('gracz', true);
+      const status = i.options.getString('status', true);
       const resultText = i.options.getString('wynik', true);
       const desc = i.options.getString('opis');
 
+      const isAccepted = status === 'przyjete';
+      const statusLabel = isAccepted ? '✅ PRZYJĘTE' : '❌ ODRZUCONE';
+      const color = isAccepted ? 0x22c55e : 0xef4444;
+
+      const avatarUrl = targetUser.displayAvatarURL({ extension: 'png', size: 256 });
+      const files = [];
+      const bannerPath = path.join(__dirname, config.bannerFile);
+      const hasBanner = Boolean(config.bannerFile && fs.existsSync(bannerPath));
+
       const embed = new EmbedBuilder()
-        .setColor(0x7c3aed)
-        .setTitle(`🏆 ${config.brandName} — Wyniki`)
+        .setColor(color)
+        .setTitle(`🏆 ${config.brandName} — Wyniki (${statusLabel})`)
+        .setThumbnail(avatarUrl)
         .setDescription(
-          `**Gracz:** <@${targetUser.id}>\n**Wynik:** **${resultText}**${desc ? `\n**Opis:** ${desc}` : ''}`
+          `**Gracz:** <@${targetUser.id}>\n` +
+            `**Status:** **${statusLabel}**\n` +
+            `**Wynik:** **${resultText}**` +
+            (desc ? `\n**Opis:** ${desc}` : '')
         )
+        .setFooter({ text: `${config.brandName} • System wyników` })
         .setTimestamp();
 
-      const files = getBrandAttachments(embed);
+      if (hasBanner) {
+        files.push(new AttachmentBuilder(bannerPath, { name: config.bannerFile }));
+        embed.setImage(`attachment://${config.bannerFile}`);
+      }
+
       const resultsChannel = i.guild.channels.cache.get(config.channels.results) || i.channel;
 
       await resultsChannel.send({
@@ -363,7 +392,7 @@ client.on('interactionCreate', async (i) => {
       });
 
       return i.reply({
-        content: `Wysłano wynik dla <@${targetUser.id}> na <#${resultsChannel.id}>.`,
+        content: `Wysłano wynik (${statusLabel}) dla <@${targetUser.id}> na <#${resultsChannel.id}>.`,
         flags: MessageFlags.Ephemeral
       });
     }
