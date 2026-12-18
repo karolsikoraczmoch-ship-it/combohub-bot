@@ -591,17 +591,87 @@ client.on('interactionCreate', async (i) => {
       }
 
       if (i.customId === 'ticket_claim') {
-        const meta = ticketMeta.get(i.channel.id);
-        if (meta) meta.claimedBy = i.user.id;
+        const meta = ticketMeta.get(i.channel.id) || {};
+        const topicClaimMatch = i.channel.topic?.match(/claimed:(\d+)/);
+        const alreadyClaimedBy = meta.claimedBy || (topicClaimMatch ? topicClaimMatch[1] : null);
+
+        if (alreadyClaimedBy) {
+          return i.reply({
+            content: `❌ Ten ticket został już przejęty przez <@${alreadyClaimedBy}>!`,
+            flags: MessageFlags.Ephemeral
+          });
+        }
+
+        meta.claimedBy = i.user.id;
+        ticketMeta.set(i.channel.id, meta);
+
+        const baseTopic = (i.channel.topic || '').replace(/\s*\|\s*claimed:\d+/g, '');
+        await i.channel.setTopic(`${baseTopic} | claimed:${i.user.id}`).catch(() => {});
+
         await i.channel.permissionOverwrites.edit(config.roles.ticketAccess, { ViewChannel: false }).catch(() => {});
         await i.channel.permissionOverwrites
           .edit(i.user.id, { ViewChannel: true, SendMessages: true, ReadMessageHistory: true })
           .catch(() => {});
-        return i.reply({ content: `Przejął: <@${i.user.id}>`, allowedMentions: { users: [i.user.id] } });
+
+        const updatedRow = new ActionRowBuilder().addComponents(
+          new ButtonBuilder()
+            .setCustomId('ticket_claim')
+            .setLabel('Przejęty')
+            .setEmoji('✅')
+            .setStyle(ButtonStyle.Secondary)
+            .setDisabled(true),
+          new ButtonBuilder()
+            .setCustomId('ticket_close')
+            .setLabel('Zamknij ticket')
+            .setEmoji('🔒')
+            .setStyle(ButtonStyle.Danger)
+        );
+        await i.message.edit({ components: [updatedRow] }).catch(() => {});
+
+        return i.reply({
+          content: `✅ Ticket przejął: <@${i.user.id}>`,
+          allowedMentions: { users: [i.user.id] }
+        });
       }
 
       if (i.customId === 'ticket_close') {
         const meta = ticketMeta.get(i.channel.id) || {};
+        const topicClaimMatch = i.channel.topic?.match(/claimed:(\d+)/);
+        const claimedBy = meta.claimedBy || (topicClaimMatch ? topicClaimMatch[1] : null);
+
+        if (claimedBy && claimedBy !== i.user.id) {
+          return i.reply({
+            content: `❌ Ten ticket może zamknąć tylko osoba, która go przejęła (<@${claimedBy}>)!`,
+            flags: MessageFlags.Ephemeral
+          });
+        }
+
+        if (meta.closing) {
+          return i.reply({
+            content: '⏳ Ten ticket jest już w trakcie zamykania!',
+            flags: MessageFlags.Ephemeral
+          });
+        }
+
+        meta.closing = true;
+        ticketMeta.set(i.channel.id, meta);
+
+        const disabledRow = new ActionRowBuilder().addComponents(
+          new ButtonBuilder()
+            .setCustomId('ticket_claim')
+            .setLabel(claimedBy ? 'Przejęty' : 'Przejmij ticket')
+            .setEmoji(claimedBy ? '✅' : '✋')
+            .setStyle(ButtonStyle.Secondary)
+            .setDisabled(true),
+          new ButtonBuilder()
+            .setCustomId('ticket_close')
+            .setLabel('Zamykanie...')
+            .setEmoji('🔒')
+            .setStyle(ButtonStyle.Danger)
+            .setDisabled(true)
+        );
+        await i.message.edit({ components: [disabledRow] }).catch(() => {});
+
         STATS.recordTicketClosed(i.user.id, config);
         await sendTicketLog(
           i.guild,
@@ -719,7 +789,9 @@ client.on('interactionCreate', async (i) => {
         });
       }
 
-      ticketMeta.set(ch.id, { openerId: i.user.id, categoryLabel: cat.label, claimedBy: null });
+      ticketMeta.set(ch.id, { openerId: i.user.id, categoryLabel: cat.label, claimedBy: null, closing: false });
+
+      const staffPingRoleId = '1583136977937764422';
 
       const ticketEmbed = new EmbedBuilder()
         .setColor(0xf97316)
@@ -733,7 +805,6 @@ client.on('interactionCreate', async (i) => {
         .addFields(
           { name: '👤 Gracz', value: `<@${i.user.id}>`, inline: true },
           { name: '🎮 Nick w grze', value: `\`${nick}\``, inline: true },
-          { name: '📌 Status', value: '🟡 Oczekuje na przejęcie', inline: true },
           ...extraFields
         )
         .setFooter({ text: `${config.brandName} • ID gracza: ${i.user.id}` })
@@ -753,8 +824,8 @@ client.on('interactionCreate', async (i) => {
       );
 
       await ch.send({
-        content: `<@${i.user.id}> <@&${config.roles.ticketAccess}>`,
-        allowedMentions: { users: [i.user.id], roles: [config.roles.ticketAccess] },
+        content: `<@${i.user.id}> <@&${staffPingRoleId}>`,
+        allowedMentions: { users: [i.user.id], roles: [staffPingRoleId] },
         embeds: [ticketEmbed],
         components: [row]
       });
