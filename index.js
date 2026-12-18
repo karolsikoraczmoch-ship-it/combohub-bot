@@ -43,13 +43,21 @@ const client = new Client({
 const ticketMeta = new Map();
 
 async function sendGeneralLog(guild, title, description, color = 0x3b82f6) {
-  const ch = guild?.channels.cache.get(config.channels.generalLogs) || (await guild?.channels.fetch(config.channels.generalLogs).catch(() => null));
+  const ch =
+    guild?.channels.cache.get(config.channels.generalLogs) ||
+    (await guild?.channels.fetch(config.channels.generalLogs).catch(() => null));
   if (!ch?.isTextBased()) return;
-  await ch.send({ embeds: [new EmbedBuilder().setColor(color).setTitle(title).setDescription(description).setTimestamp()] }).catch(() => {});
+  await ch
+    .send({
+      embeds: [new EmbedBuilder().setColor(color).setTitle(title).setDescription(description).setTimestamp()]
+    })
+    .catch(() => {});
 }
 
 async function sendTicketLog(guild, embed) {
-  const ch = guild?.channels.cache.get(config.channels.ticketLogs) || (await guild?.channels.fetch(config.channels.ticketLogs).catch(() => null));
+  const ch =
+    guild?.channels.cache.get(config.channels.ticketLogs) ||
+    (await guild?.channels.fetch(config.channels.ticketLogs).catch(() => null));
   if (!ch?.isTextBased()) return;
   await ch.send({ embeds: [embed] }).catch(() => {});
 }
@@ -69,12 +77,17 @@ function getBrandAttachments(embed) {
   return files;
 }
 
-const blockedDomainsPattern = config.moderation.blockedDomains.map((d) => d.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+const blockedDomainsPattern = config.moderation.blockedDomains
+  .map((d) => d.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+  .join('|');
 const linkDomainRegex = new RegExp(
   `(https?:\\/\\/|discord\\.gg\\/|discordapp\\.com\\/invite\\/|www\\.|(?:^|[\\s<([\]"'])[a-z0-9-]+(?:\\.[a-z0-9-]+)*\\.(?:${blockedDomainsPattern})(?=$|[\\s>)\\]"'.!?,;:/]))`,
   'i'
 );
-const badWordRegex = new RegExp(`(?<![a-z0-9ąćęłńóśźż])(?:${config.moderation.bannedWords.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'i');
+const badWordRegex = new RegExp(
+  `(?<![a-z0-9ąćęłńóśźż])(?:${config.moderation.bannedWords.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`,
+  'i'
+);
 
 const commands = [
   new SlashCommandBuilder()
@@ -102,7 +115,9 @@ client.once('clientReady', async () => {
   const guildId = process.env.GUILD_ID || config.guildId;
   const clientId = process.env.CLIENT_ID || client.user.id;
   const rest = new REST({ version: '10' }).setToken(process.env.DISCORD_TOKEN);
-  await rest.put(Routes.applicationGuildCommands(clientId, guildId), { body: commands }).catch((err) => console.error('[REST]', err));
+  await rest
+    .put(Routes.applicationGuildCommands(clientId, guildId), { body: commands })
+    .catch((err) => console.error('[REST]', err));
 
   const guild = await client.guilds.fetch(guildId).catch(() => null);
   if (guild) {
@@ -120,7 +135,9 @@ client.once('clientReady', async () => {
 });
 
 client.on('guildMemberAdd', async (m) => {
-  const ch = m.guild.channels.cache.get(config.channels.welcome) || (await m.guild.channels.fetch(config.channels.welcome).catch(() => null));
+  const ch =
+    m.guild.channels.cache.get(config.channels.welcome) ||
+    (await m.guild.channels.fetch(config.channels.welcome).catch(() => null));
   if (ch?.isTextBased()) {
     try {
       const canvas = createCanvas(960, 280);
@@ -192,49 +209,112 @@ client.on('guildMemberAdd', async (m) => {
   sendGeneralLog(m.guild, 'Wejście', `<@${m.id}> (${m.user.tag})`, 0x22c55e).catch(() => {});
 });
 
-client.on('guildMemberRemove', (m) => sendGeneralLog(m.guild, 'Wyjście', `${m.user?.tag || m.id}`, 0xef4444));
+client.on('guildMemberRemove', (m) =>
+  sendGeneralLog(m.guild, 'Wyjście', `${m.user?.tag || m.id}`, 0xef4444)
+);
 client.on('guildMemberUpdate', async (o, n) => {
   STATS.syncAdminBoard(n.guild, n, config).catch(() => {});
   const added = n.roles.cache.filter((r) => !o.roles.cache.has(r.id));
   const removed = o.roles.cache.filter((r) => !n.roles.cache.has(r.id));
   if (added.size || removed.size) {
-    await sendGeneralLog(n.guild, 'Zmiana ról', `<@${n.id}>\n+ ${added.map((r) => `<@&${r.id}>`).join(', ') || 'brak'}\n- ${removed.map((r) => `<@&${r.id}>`).join(', ') || 'brak'}`, 0xf59e0b);
+    await sendGeneralLog(
+      n.guild,
+      'Zmiana ról',
+      `<@${n.id}>\n+ ${added.map((r) => `<@&${r.id}>`).join(', ') || 'brak'}\n- ${removed.map((r) => `<@&${r.id}>`).join(', ') || 'brak'}`,
+      0xf59e0b
+    );
   }
 });
 client.on('guildBanAdd', (b) => sendGeneralLog(b.guild, 'Ban', `${b.user.tag} (${b.user.id})`, 0xdc2626));
 client.on('guildBanRemove', (b) => sendGeneralLog(b.guild, 'Unban', `${b.user.tag} (${b.user.id})`, 0x16a34a));
-client.on('channelCreate', (c) => c.guild && !c.topic?.startsWith('ticket:') && !c.topic?.startsWith('combo-stats:') && sendGeneralLog(c.guild, 'Utworzono kanał', `<#${c.id}>`, 0x22c55e));
-client.on('channelDelete', (c) => c.guild && !c.topic?.startsWith('ticket:') && !c.topic?.startsWith('combo-stats:') && sendGeneralLog(c.guild, 'Usunięto kanał', `#${c.name}`, 0xef4444));
+client.on(
+  'channelCreate',
+  (c) =>
+    c.guild &&
+    !c.topic?.startsWith('ticket:') &&
+    !c.topic?.startsWith('combo-stats:') &&
+    sendGeneralLog(c.guild, 'Utworzono kanał', `<#${c.id}>`, 0x22c55e)
+);
+client.on(
+  'channelDelete',
+  (c) =>
+    c.guild &&
+    !c.topic?.startsWith('ticket:') &&
+    !c.topic?.startsWith('combo-stats:') &&
+    sendGeneralLog(c.guild, 'Usunięto kanał', `#${c.name}`, 0xef4444)
+);
 client.on('roleCreate', (r) => sendGeneralLog(r.guild, 'Utworzono rolę', `<@&${r.id}>`, 0x22c55e));
 client.on('roleDelete', (r) => sendGeneralLog(r.guild, 'Usunięto rolę', r.name, 0xef4444));
-client.on('messageDelete', (m) => m.guild && !m.author?.bot && sendGeneralLog(m.guild, 'Usunięto wiadomość', `<@${m.author?.id}> na <#${m.channel.id}>: ${m.content?.slice(0, 400) || '(brak)'}`, 0x64748b));
-client.on('messageUpdate', (o, n) => n.guild && !n.author?.bot && o.content !== n.content && sendGeneralLog(n.guild, 'Edytowano wiadomość', `<@${n.author.id}> na <#${n.channel.id}>\nPrzed: ${o.content?.slice(0, 200)}\nPo: ${n.content?.slice(0, 200)}`, 0x38bdf8));
+client.on(
+  'messageDelete',
+  (m) =>
+    m.guild &&
+    !m.author?.bot &&
+    sendGeneralLog(
+      m.guild,
+      'Usunięto wiadomość',
+      `<@${m.author?.id}> na <#${m.channel.id}>: ${m.content?.slice(0, 400) || '(brak)'}`,
+      0x64748b
+    )
+);
+client.on(
+  'messageUpdate',
+  (o, n) =>
+    n.guild &&
+    !n.author?.bot &&
+    o.content !== n.content &&
+    sendGeneralLog(
+      n.guild,
+      'Edytowano wiadomość',
+      `<@${n.author.id}> na <#${n.channel.id}>\nPrzed: ${o.content?.slice(0, 200)}\nPo: ${n.content?.slice(0, 200)}`,
+      0x38bdf8
+    )
+);
 
 client.on('messageCreate', async (msg) => {
   if (!msg.guild || msg.author.bot) return;
 
-  if (msg.channel.topic?.startsWith('ticket:') && msg.member && config.roles.staffIds.some((id) => msg.member.roles.cache.has(id))) {
+  if (
+    msg.channel.topic?.startsWith('ticket:') &&
+    msg.member &&
+    config.roles.staffIds.some((id) => msg.member.roles.cache.has(id))
+  ) {
     STATS.recordTicketMessage(msg.author.id, config);
     STATS.syncAdminBoard(msg.guild, msg.member, config).catch(() => {});
     STATS.syncTopsBoard(msg.guild, config).catch(() => {});
   }
 
   const m = msg.member;
-  if (!m || m.permissions.has(PermissionsBitField.Flags.Administrator) || config.roles.moderationBypassIds.some((id) => m.roles.cache.has(id))) return;
+  if (
+    !m ||
+    m.permissions.has(PermissionsBitField.Flags.Administrator) ||
+    config.roles.moderationBypassIds.some((id) => m.roles.cache.has(id))
+  ) {
+    return;
+  }
 
   const isLink = config.moderation.blockLinks && linkDomainRegex.test(msg.content);
   const isBad = badWordRegex.test(msg.content);
   if (!isLink && !isBad) return;
 
   await msg.delete().catch(() => {});
-  const muteMinutes = isLink ? (config.moderation.linkMuteMinutes ?? 60) : (config.moderation.badWordMuteMinutes ?? 5);
+  const muteMinutes = isLink
+    ? (config.moderation.linkMuteMinutes ?? 60)
+    : (config.moderation.badWordMuteMinutes ?? 5);
   const reason = isLink && isBad ? 'Link/domena + wulgaryzm' : isLink ? 'Link/domena' : 'Wulgaryzm';
   const label = muteMinutes >= 60 ? `${muteMinutes / 60}h` : `${muteMinutes} min`;
 
   if (m.moderatable) await m.timeout(muteMinutes * 60 * 1000, reason).catch(() => {});
-  const warn = await msg.channel.send({ content: `<@${m.id}> — ${reason}, mute **${label}**.`, allowedMentions: { users: [m.id] } }).catch(() => null);
+  const warn = await msg.channel
+    .send({ content: `<@${m.id}> — ${reason}, mute **${label}**.`, allowedMentions: { users: [m.id] } })
+    .catch(() => null);
   if (warn) setTimeout(() => warn.delete().catch(() => {}), config.moderation.warnDeleteMs);
-  await sendGeneralLog(msg.guild, 'Auto-moderacja', `<@${m.id}> — ${reason} (**${label}**) na <#${msg.channel.id}>`, 0xef4444);
+  await sendGeneralLog(
+    msg.guild,
+    'Auto-moderacja',
+    `<@${m.id}> — ${reason} (**${label}**) na <#${msg.channel.id}>`,
+    0xef4444
+  );
 });
 
 client.on('interactionCreate', async (i) => {
@@ -246,7 +326,12 @@ client.on('interactionCreate', async (i) => {
         return i.reply({ content: '❌ Nie znaleziono gracza na serwerze.', flags: MessageFlags.Ephemeral });
       }
       await member.roles.add(config.roles.player).catch((err) => console.error('[VERIFY CMD]', err));
-      await sendGeneralLog(i.guild, 'Weryfikacja (ręczna)', `<@${member.id}> → <@&${config.roles.player}> (przez <@${i.user.id}>)`, 0x22c55e);
+      await sendGeneralLog(
+        i.guild,
+        'Weryfikacja (ręczna)',
+        `<@${member.id}> → <@&${config.roles.player}> (przez <@${i.user.id}>)`,
+        0x22c55e
+      );
       return i.reply({
         content: `✅ Zweryfikowano <@${member.id}> i nadano rolę <@&${config.roles.player}>.`,
         allowedMentions: { users: [member.id] },
@@ -262,7 +347,9 @@ client.on('interactionCreate', async (i) => {
       const embed = new EmbedBuilder()
         .setColor(0x7c3aed)
         .setTitle(`🏆 ${config.brandName} — Wyniki`)
-        .setDescription(`**Gracz:** <@${targetUser.id}>\n**Wynik:** **${resultText}**${desc ? `\n**Opis:** ${desc}` : ''}`)
+        .setDescription(
+          `**Gracz:** <@${targetUser.id}>\n**Wynik:** **${resultText}**${desc ? `\n**Opis:** ${desc}` : ''}`
+        )
         .setTimestamp();
 
       const files = getBrandAttachments(embed);
@@ -275,7 +362,10 @@ client.on('interactionCreate', async (i) => {
         files
       });
 
-      return i.reply({ content: `Wysłano wynik dla <@${targetUser.id}> na <#${resultsChannel.id}>.`, flags: MessageFlags.Ephemeral });
+      return i.reply({
+        content: `Wysłano wynik dla <@${targetUser.id}> na <#${resultsChannel.id}>.`,
+        flags: MessageFlags.Ephemeral
+      });
     }
 
     if (i.isChatInputCommand() && i.commandName === 'panel') {
@@ -283,12 +373,17 @@ client.on('interactionCreate', async (i) => {
 
       if (sub === 'weryfikacja') {
         const row = new ActionRowBuilder().addComponents(
-          new ButtonBuilder().setCustomId('verify_open_captcha').setLabel('✅ Zweryfikuj się').setStyle(ButtonStyle.Success)
+          new ButtonBuilder()
+            .setCustomId('verify_open_captcha')
+            .setLabel('✅ Zweryfikuj się')
+            .setStyle(ButtonStyle.Success)
         );
         const embed = new EmbedBuilder()
           .setColor(0x22c55e)
           .setTitle(`🛡️ ${config.brandName} — Weryfikacja`)
-          .setDescription('Kliknij przycisk poniżej i rozwiąż proste zadanie matematyczne (**4 + 4**), aby otrzymać dostęp do serwera.')
+          .setDescription(
+            'Kliknij przycisk poniżej i rozwiąż proste zadanie matematyczne (**4 + 4**), aby otrzymać dostęp do serwera.'
+          )
           .setFooter({ text: `${config.brandName} • System weryfikacji` });
 
         const files = getBrandAttachments(embed);
@@ -300,27 +395,65 @@ client.on('interactionCreate', async (i) => {
         const embed = new EmbedBuilder()
           .setColor(0x7c3aed)
           .setTitle(`🏆 ${config.brandName} — Wyniki`)
-          .setDescription('Tutaj publikowane są wyniki meczów, eventów i zgłoszeń. Aby spingować gracza, użyj `/wyniki`.');
+          .setDescription(
+            'Tutaj publikowane są wyniki meczów, eventów i zgłoszeń. Aby spingować gracza, użyj `/wyniki`.'
+          );
         const files = getBrandAttachments(embed);
         await i.channel.send({ embeds: [embed], files });
         return i.reply({ content: 'Wysłano.', flags: MessageFlags.Ephemeral });
       }
 
       if (sub === 'tickety') {
-        const listText = config.ticketCategories.map((c, idx) => `**${idx + 1}.** ${c.label}`).join('\n');
+        const ticketIcons = {
+          'niesluszny-ban': { emoji: '🔨', desc: 'Odwołanie od bana lub niesłusznej kary' },
+          'zglos-gracza': { emoji: '🚨', desc: 'Zgłoś cheatera lub łamanie regulaminu' },
+          backup: { emoji: '💾', desc: 'Prośba o przywrócenie itemów / backup' },
+          haslo: { emoji: '🔐', desc: 'Problem z logowaniem, hasłem lub kontem' },
+          platnosc: { emoji: '💳', desc: 'Brak zakupu ze sklepu lub problem z płatnością' },
+          'pytanie-blad': { emoji: '❓', desc: 'Pytanie do administracji lub zgłoszenie błędu' },
+          inne: { emoji: '📩', desc: 'Pozostałe sprawy niezwiązane z powyższymi' }
+        };
+
+        const listText = config.ticketCategories
+          .map((c) => {
+            const meta = ticketIcons[c.id] || { emoji: '🎫', desc: 'Zgłoszenie do administracji' };
+            return `${meta.emoji} **${c.label.replace(/^.*?\|\s*/, '')}**\n┗ *${meta.desc}*`;
+          })
+          .join('\n\n');
+
         const select = new StringSelectMenuBuilder()
           .setCustomId('ticket_select_category')
-          .setPlaceholder('Wybierz kategorię ticketu z listy...')
-          .addOptions(config.ticketCategories.map((c) => ({ label: c.label.slice(0, 100), value: c.id })));
+          .setPlaceholder('👇 Wybierz kategorię zgłoszenia...')
+          .addOptions(
+            config.ticketCategories.map((c) => {
+              const meta = ticketIcons[c.id] || { emoji: '🎫', desc: 'Otwórz ticket' };
+              return {
+                label: c.label.replace(/^.*?\|\s*/, '').slice(0, 100),
+                description: meta.desc.slice(0, 100),
+                value: c.id,
+                emoji: meta.emoji
+              };
+            })
+          );
 
         const embed = new EmbedBuilder()
-          .setColor(0x5865f2)
-          .setTitle(`🎫 ${config.brandName} — Tickety`)
-          .setDescription(`Wybierz odpowiednią kategorię z listy poniżej:\n\n${listText}`)
-          .setFooter({ text: `${config.brandName} • Centrum pomocy` });
+          .setColor(0xf97316)
+          .setTitle(`🎫 ${config.brandName} — Centrum Pomocy`)
+          .setDescription(
+            `Potrzebujesz pomocy? Wybierz odpowiednią kategorię z **listy poniżej**, a nasz zespół zajmie się Twoją sprawą tak szybko, jak to możliwe.\n\n` +
+              `${listText}\n\n` +
+              `> ⚠️ **Uwaga:** Nie pinguj administracji bez powodu i nie otwieraj kilku ticketów naraz.`
+          )
+          .setFooter({ text: `${config.brandName} • System Ticketów` })
+          .setTimestamp();
 
-        await i.channel.send({ embeds: [embed], components: [new ActionRowBuilder().addComponents(select)] });
-        return i.reply({ content: 'Wysłano.', flags: MessageFlags.Ephemeral });
+        const files = getBrandAttachments(embed);
+        await i.channel.send({
+          embeds: [embed],
+          components: [new ActionRowBuilder().addComponents(select)],
+          files
+        });
+        return i.reply({ content: '✅ Wysłano nowy panel ticketów.', flags: MessageFlags.Ephemeral });
       }
     }
 
@@ -328,11 +461,55 @@ client.on('interactionCreate', async (i) => {
       const cat = config.ticketCategories.find((c) => c.id === i.values[0]);
       if (!cat) return;
       const modal = new ModalBuilder().setCustomId(`ticket_submit_${cat.id}`).setTitle(cat.label.slice(0, 45));
-      modal.addComponents(new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('nick').setLabel('Nick w Minecraft').setStyle(TextInputStyle.Short).setRequired(true)));
-      if (cat.fields.includes('dowod')) modal.addComponents(new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('dowod').setLabel('Dowód na cheaty?').setStyle(TextInputStyle.Short).setRequired(true)));
-      if (cat.fields.includes('klip')) modal.addComponents(new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('klip').setLabel('Masz klipa?').setStyle(TextInputStyle.Short).setRequired(true)));
-      if (cat.fields.includes('premium')) modal.addComponents(new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('premium').setLabel('Minecraft Premium?').setStyle(TextInputStyle.Short).setRequired(true)));
-      if (cat.fields.includes('sytuacja')) modal.addComponents(new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('sytuacja').setLabel('Opisz sytuację').setStyle(TextInputStyle.Paragraph).setRequired(true)));
+      modal.addComponents(
+        new ActionRowBuilder().addComponents(
+          new TextInputBuilder()
+            .setCustomId('nick')
+            .setLabel('Nick w Minecraft')
+            .setStyle(TextInputStyle.Short)
+            .setRequired(true)
+        )
+      );
+      if (cat.fields.includes('dowod'))
+        modal.addComponents(
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('dowod')
+              .setLabel('Dowód na cheaty?')
+              .setStyle(TextInputStyle.Short)
+              .setRequired(true)
+          )
+        );
+      if (cat.fields.includes('klip'))
+        modal.addComponents(
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('klip')
+              .setLabel('Masz klipa?')
+              .setStyle(TextInputStyle.Short)
+              .setRequired(true)
+          )
+        );
+      if (cat.fields.includes('premium'))
+        modal.addComponents(
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('premium')
+              .setLabel('Minecraft Premium?')
+              .setStyle(TextInputStyle.Short)
+              .setRequired(true)
+          )
+        );
+      if (cat.fields.includes('sytuacja'))
+        modal.addComponents(
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('sytuacja')
+              .setLabel('Opisz sytuację')
+              .setStyle(TextInputStyle.Paragraph)
+              .setRequired(true)
+          )
+        );
       return i.showModal(modal);
     }
 
@@ -341,7 +518,12 @@ client.on('interactionCreate', async (i) => {
         const modal = new ModalBuilder().setCustomId('verify_captcha_submit').setTitle('Weryfikacja — matematyka');
         modal.addComponents(
           new ActionRowBuilder().addComponents(
-            new TextInputBuilder().setCustomId('answer').setLabel('Ile to jest 4 + 4?').setPlaceholder('Wpisz wynik...').setStyle(TextInputStyle.Short).setRequired(true)
+            new TextInputBuilder()
+              .setCustomId('answer')
+              .setLabel('Ile to jest 4 + 4?')
+              .setPlaceholder('Wpisz wynik...')
+              .setStyle(TextInputStyle.Short)
+              .setRequired(true)
           )
         );
         return i.showModal(modal);
@@ -351,14 +533,27 @@ client.on('interactionCreate', async (i) => {
         const meta = ticketMeta.get(i.channel.id);
         if (meta) meta.claimedBy = i.user.id;
         await i.channel.permissionOverwrites.edit(config.roles.ticketAccess, { ViewChannel: false }).catch(() => {});
-        await i.channel.permissionOverwrites.edit(i.user.id, { ViewChannel: true, SendMessages: true, ReadMessageHistory: true }).catch(() => {});
+        await i.channel.permissionOverwrites
+          .edit(i.user.id, { ViewChannel: true, SendMessages: true, ReadMessageHistory: true })
+          .catch(() => {});
         return i.reply({ content: `Przejął: <@${i.user.id}>`, allowedMentions: { users: [i.user.id] } });
       }
 
       if (i.customId === 'ticket_close') {
         const meta = ticketMeta.get(i.channel.id) || {};
         STATS.recordTicketClosed(i.user.id, config);
-        await sendTicketLog(i.guild, new EmbedBuilder().setColor(0xef4444).setTitle('Zamknięto ticket').addFields({ name: 'Kanał', value: i.channel.name }, { name: 'Zamknął', value: `<@${i.user.id}>` }, { name: 'Kategoria', value: meta.categoryLabel || '-' }).setTimestamp());
+        await sendTicketLog(
+          i.guild,
+          new EmbedBuilder()
+            .setColor(0xef4444)
+            .setTitle('Zamknięto ticket')
+            .addFields(
+              { name: 'Kanał', value: i.channel.name },
+              { name: 'Zamknął', value: `<@${i.user.id}>` },
+              { name: 'Kategoria', value: meta.categoryLabel || '-' }
+            )
+            .setTimestamp()
+        );
         await i.reply({ content: 'Usuwanie za **5 sekund**...' });
         setTimeout(async () => {
           ticketMeta.delete(i.channel.id);
@@ -373,11 +568,17 @@ client.on('interactionCreate', async (i) => {
     if (i.isModalSubmit() && i.customId === 'verify_captcha_submit') {
       const answer = i.fields.getTextInputValue('answer').trim();
       if (answer !== '8') {
-        return i.reply({ content: '❌ Zła odpowiedź! Spróbuj ponownie (**4 + 4**).', flags: MessageFlags.Ephemeral });
+        return i.reply({
+          content: '❌ Zła odpowiedź! Spróbuj ponownie (**4 + 4**).',
+          flags: MessageFlags.Ephemeral
+        });
       }
       const member = i.member || (await i.guild.members.fetch(i.user.id).catch(() => null));
       if (!member) {
-        return i.reply({ content: '❌ Nie udało się pobrać Twojego konta na serwerze.', flags: MessageFlags.Ephemeral });
+        return i.reply({
+          content: '❌ Nie udało się pobrać Twojego konta na serwerze.',
+          flags: MessageFlags.Ephemeral
+        });
       }
       await member.roles.add(config.roles.player).catch((err) => console.error('[VERIFY SUBMIT]', err));
       await sendGeneralLog(i.guild, 'Weryfikacja', `<@${i.user.id}> → <@&${config.roles.player}>`, 0x22c55e);
@@ -388,23 +589,58 @@ client.on('interactionCreate', async (i) => {
       const cat = config.ticketCategories.find((c) => c.id === i.customId.replace('ticket_submit_', ''));
       if (!cat) return;
       const nick = i.fields.getTextInputValue('nick');
-      const extra = ['dowod', 'klip', 'premium', 'sytuacja']
+      const fieldLabels = {
+        dowod: '🎥 Dowód',
+        klip: '🎬 Klip',
+        premium: '💎 Konto Premium',
+        sytuacja: '📝 Opis sytuacji'
+      };
+
+      const extraFields = ['dowod', 'klip', 'premium', 'sytuacja']
         .filter((f) => cat.fields.includes(f))
-        .map((f) => `**${f}:** ${i.fields.getTextInputValue(f)}`)
-        .join('\n');
+        .map((f) => ({
+          name: fieldLabels[f] || f,
+          value: i.fields.getTextInputValue(f).slice(0, 1024),
+          inline: f !== 'sytuacja'
+        }));
+
       const ticketStarRoles = i.guild.roles.cache.filter((r) => r.name.toLowerCase().startsWith('ticket'));
       const overwrites = [
         { id: i.guild.id, deny: [PermissionsBitField.Flags.ViewChannel] },
-        { id: i.user.id, allow: [PermissionsBitField.Flags.ViewChannel, PermissionsBitField.Flags.SendMessages, PermissionsBitField.Flags.ReadMessageHistory] },
-        { id: config.roles.ticketAccess, allow: [PermissionsBitField.Flags.ViewChannel, PermissionsBitField.Flags.SendMessages, PermissionsBitField.Flags.ReadMessageHistory] }
+        {
+          id: i.user.id,
+          allow: [
+            PermissionsBitField.Flags.ViewChannel,
+            PermissionsBitField.Flags.SendMessages,
+            PermissionsBitField.Flags.ReadMessageHistory
+          ]
+        },
+        {
+          id: config.roles.ticketAccess,
+          allow: [
+            PermissionsBitField.Flags.ViewChannel,
+            PermissionsBitField.Flags.SendMessages,
+            PermissionsBitField.Flags.ReadMessageHistory
+          ]
+        }
       ];
       for (const [, r] of ticketStarRoles) {
-        overwrites.push({ id: r.id, allow: [PermissionsBitField.Flags.ViewChannel, PermissionsBitField.Flags.SendMessages, PermissionsBitField.Flags.ReadMessageHistory] });
+        overwrites.push({
+          id: r.id,
+          allow: [
+            PermissionsBitField.Flags.ViewChannel,
+            PermissionsBitField.Flags.SendMessages,
+            PermissionsBitField.Flags.ReadMessageHistory
+          ]
+        });
       }
 
       const ch = await i.guild.channels
         .create({
-          name: `ticket-${cat.id}-${i.user.username}`.toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 90),
+          name: `ticket-${cat.id}-${i.user.username}`
+            .toLowerCase()
+            .replace(/[^a-z0-9-]/g, '')
+            .slice(0, 90),
           type: ChannelType.GuildText,
           parent: cat.categoryId,
           topic: `ticket:${i.user.id}`,
@@ -416,21 +652,53 @@ client.on('interactionCreate', async (i) => {
         });
 
       if (!ch) {
-        return i.reply({ content: '❌ Nie udało się utworzyć ticketu (sprawdź uprawnienia bota i ID kategorii).', flags: MessageFlags.Ephemeral });
+        return i.reply({
+          content: '❌ Nie udało się utworzyć ticketu (sprawdź uprawnienia bota i ID kategorii).',
+          flags: MessageFlags.Ephemeral
+        });
       }
 
       ticketMeta.set(ch.id, { openerId: i.user.id, categoryLabel: cat.label, claimedBy: null });
+
+      const ticketEmbed = new EmbedBuilder()
+        .setColor(0xf97316)
+        .setAuthor({
+          name: `${i.user.username} otworzył(a) ticket`,
+          iconURL: i.user.displayAvatarURL({ extension: 'png', size: 128 })
+        })
+        .setTitle(`🎫 ${cat.label}`)
+        .setThumbnail(i.user.displayAvatarURL({ extension: 'png', size: 256 }))
+        .setDescription(`Witaj <@${i.user.id}>! Administracja została powiadomiona i wkrótce Ci pomoże.`)
+        .addFields(
+          { name: '👤 Gracz', value: `<@${i.user.id}>`, inline: true },
+          { name: '🎮 Nick w grze', value: `\`${nick}\``, inline: true },
+          { name: '📌 Status', value: '🟡 Oczekuje na przejęcie', inline: true },
+          ...extraFields
+        )
+        .setFooter({ text: `${config.brandName} • ID gracza: ${i.user.id}` })
+        .setTimestamp();
+
       const row = new ActionRowBuilder().addComponents(
-        new ButtonBuilder().setCustomId('ticket_claim').setLabel('Przejmij ticket').setStyle(ButtonStyle.Primary),
-        new ButtonBuilder().setCustomId('ticket_close').setLabel('Zamknij ticket').setStyle(ButtonStyle.Danger)
+        new ButtonBuilder()
+          .setCustomId('ticket_claim')
+          .setLabel('Przejmij ticket')
+          .setEmoji('✋')
+          .setStyle(ButtonStyle.Primary),
+        new ButtonBuilder()
+          .setCustomId('ticket_close')
+          .setLabel('Zamknij ticket')
+          .setEmoji('🔒')
+          .setStyle(ButtonStyle.Danger)
       );
+
       await ch.send({
         content: `<@${i.user.id}> <@&${config.roles.ticketAccess}>`,
         allowedMentions: { users: [i.user.id], roles: [config.roles.ticketAccess] },
-        embeds: [new EmbedBuilder().setColor(0x5865f2).setTitle(cat.label).setDescription(`Nick: **${nick}**\n${extra}`)],
+        embeds: [ticketEmbed],
         components: [row]
       });
-      return i.reply({ content: `Utworzono: <#${ch.id}>`, flags: MessageFlags.Ephemeral });
+
+      return i.reply({ content: `✅ Twój ticket został utworzony: <#${ch.id}>`, flags: MessageFlags.Ephemeral });
     }
   } catch (err) {
     console.error('[INTERACTION]', err);
