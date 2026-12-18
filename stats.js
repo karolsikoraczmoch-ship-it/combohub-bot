@@ -15,15 +15,20 @@ function loadData() {
       lastSundayPointsResetKey: parsed.lastSundayPointsResetKey || null,
       users: parsed.users || {}
     };
-  } catch {
+  } catch (err) {
+    console.error('[STATS LOAD]', err);
     return { lastDailyResetKey: null, lastSundayPointsResetKey: null, users: {} };
   }
 }
 
 function saveData(data) {
-  const tmpFile = `${STATS_FILE}.tmp`;
-  fs.writeFileSync(tmpFile, JSON.stringify(data, null, 2), 'utf8');
-  fs.renameSync(tmpFile, STATS_FILE);
+  try {
+    const tmpFile = `${STATS_FILE}.tmp`;
+    fs.writeFileSync(tmpFile, JSON.stringify(data, null, 2), 'utf8');
+    fs.renameSync(tmpFile, STATS_FILE);
+  } catch (err) {
+    console.error('[STATS SAVE]', err);
+  }
 }
 
 function getWarsawParts(date = new Date()) {
@@ -70,7 +75,7 @@ function recalc(rec, config) {
 }
 
 function isStaff(member, config) {
-  return Boolean(member && config.roles.staffIds.some((id) => member.roles.cache.has(id)));
+  return Boolean(member && member.roles?.cache && config.roles.staffIds.some((id) => member.roles.cache.has(id)));
 }
 
 function buildNormCalendar(rec, config) {
@@ -85,25 +90,24 @@ function buildNormCalendar(rec, config) {
   const cells = [];
   for (let i = 0; i < totalCells; i++) {
     const idx = i - (totalCells - entries.length);
-    if (idx < 0) {
-      cells.push('⬜');
-    } else {
-      cells.push(entries[idx] ? '🟩' : '🟥');
-    }
+    if (idx < 0) cells.push('⬜');
+    else cells.push(entries[idx] ? '🟩' : '🟥');
   }
 
+  const padRow = (arr) => arr.join('  ');
   return [
-    cells.slice(0, 10).join(''),
-    cells.slice(10, 20).join(''),
-    cells.slice(20, 30).join('')
+    padRow(cells.slice(0, 10)),
+    '',
+    padRow(cells.slice(10, 20)),
+    '',
+    padRow(cells.slice(20, 30))
   ].join('\n');
 }
 
 function getStaffRank(guild, memberId, config, data) {
-  const members = guild.members.cache;
   const list = [];
-  for (const [, m] of members) {
-    if (m.user.bot || !isStaff(m, config)) continue;
+  for (const [, m] of guild.members.cache) {
+    if (m.user?.bot || !isStaff(m, config)) continue;
     const rec = ensureUser(data, m.id);
     recalc(rec, config);
     list.push({ id: m.id, points: rec.points, totalPercent: rec.totalPercent });
@@ -176,7 +180,6 @@ async function checkScheduledResets(guild, config) {
   if (changed) {
     saveData(data);
     if (guild) {
-      await syncAllStaffBoards(guild, config);
       await syncTopsBoard(guild, config);
     }
   }
@@ -204,7 +207,12 @@ async function syncAdminBoard(guild, member, config) {
   const catId = config.channels.statsCategory;
   if (!guild || !member || !catId) return;
 
-  const channels = await guild.channels.fetch();
+  const channels = await guild.channels.fetch().catch((err) => {
+    console.error('[STATS CHANNELS FETCH]', err);
+    return null;
+  });
+  if (!channels) return;
+
   const marker = `combo-stats:${member.id}`;
   const matching = channels.filter((ch) => ch && ch.type === ChannelType.GuildText && ch.parentId === catId && ch.topic === marker);
 
@@ -228,13 +236,19 @@ async function syncAdminBoard(guild, member, config) {
     for (const rId of config.roles.moderationBypassIds) {
       overwrites.push({ id: rId, allow: [PermissionsBitField.Flags.ViewChannel, PermissionsBitField.Flags.ReadMessageHistory] });
     }
-    primary = await guild.channels.create({
-      name: safeName,
-      type: ChannelType.GuildText,
-      parent: catId,
-      topic: marker,
-      permissionOverwrites: overwrites
-    });
+    primary = await guild.channels
+      .create({
+        name: safeName,
+        type: ChannelType.GuildText,
+        parent: catId,
+        topic: marker,
+        permissionOverwrites: overwrites
+      })
+      .catch((err) => {
+        console.error('[STATS CREATE CHANNEL]', err);
+        return null;
+      });
+    if (!primary) return;
   }
 
   const data = loadData();
@@ -265,29 +279,49 @@ async function syncAdminBoard(guild, member, config) {
 
   const msgs = await primary.messages.fetch({ limit: 5 }).catch(() => null);
   const botMsg = msgs?.find((m) => m.author.id === guild.client.user.id);
-  if (botMsg) await botMsg.edit({ embeds: [embed] }).catch(() => {});
-  else await primary.send({ embeds: [embed] }).catch(() => {});
+  if (botMsg) await botMsg.edit({ embeds: [embed] }).catch((err) => console.error('[STATS EDIT]', err));
+  else await primary.send({ embeds: [embed] }).catch((err) => console.error('[STATS SEND]', err));
 }
 
 async function syncAllStaffBoards(guild, config) {
-  const members = await guild.members.fetch().catch(() => null);
+  const members = await guild.members.fetch().catch((err) => {
+    console.error('[STATS MEMBERS FETCH]', err);
+    return null;
+  });
   if (!members) return;
   for (const [, m] of members) {
-    if (!m.user.bot) await syncAdminBoard(guild, m, config).catch(() => {});
+    if (!m.user.bot && isStaff(m, config)) {
+      await syncAdminBoard(guild, m, config).catch(() => {});
+    }
   }
 }
 
 async function syncTopsBoard(guild, config) {
-  const ch = guild.channels.cache.get(config.channels.topsChannel) || (await guild.channels.fetch(config.channels.topsChannel).catch(() => null));
-  if (!ch?.isTextBased()) return;
+  const ch =
+    guild.channels.cache.get(config.channels.topsChannel) ||
+    (await guild.channels.fetch(config.channels.topsChannel).catch((err) => {
+      console.error('[TOPS CHANNEL FETCH]', err);
+      return null;
+    }));
+  if (!ch?.isTextBased()) {
+    console.warn('[TOPS] Brak kanału lub nie jest tekstowy:', config.channels.topsChannel);
+    return;
+  }
 
-  const members = await guild.members.fetch().catch(() => null);
+  const members =
+    guild.members.cache.size > 1
+      ? guild.members.cache
+      : await guild.members.fetch().catch((err) => {
+          console.error('[TOPS MEMBERS FETCH]', err);
+          return null;
+        });
+
   const data = loadData();
   const list = [];
 
   if (members) {
     for (const [, m] of members) {
-      if (m.user.bot || !isStaff(m, config)) continue;
+      if (m.user?.bot || !isStaff(m, config)) continue;
       const rec = ensureUser(data, m.id);
       recalc(rec, config);
       list.push({ id: m.id, points: rec.points, totalPercent: rec.totalPercent });
@@ -306,7 +340,7 @@ async function syncTopsBoard(guild, config) {
           return `${medal} <@${item.id}> — **${item.points} pkt** (${item.totalPercent}% ${status})`;
         })
         .join('\n')
-    : 'Brak';
+    : 'Brak danych w TOP 3';
 
   const embed = new EmbedBuilder()
     .setColor(0xf97316)
@@ -315,10 +349,10 @@ async function syncTopsBoard(guild, config) {
     .setFooter({ text: 'Punkty: reset niedziela 00:00 • Norma: reset codziennie 00:00' })
     .setTimestamp();
 
-  const msgs = await ch.messages.fetch({ limit: 5 }).catch(() => null);
+  const msgs = await ch.messages.fetch({ limit: 10 }).catch(() => null);
   const botMsg = msgs?.find((m) => m.author.id === guild.client.user.id);
-  if (botMsg) await botMsg.edit({ embeds: [embed] }).catch(() => {});
-  else await ch.send({ embeds: [embed] }).catch(() => {});
+  if (botMsg) await botMsg.edit({ embeds: [embed] }).catch((err) => console.error('[TOPS EDIT]', err));
+  else await ch.send({ embeds: [embed] }).catch((err) => console.error('[TOPS SEND]', err));
 }
 
 module.exports = {
