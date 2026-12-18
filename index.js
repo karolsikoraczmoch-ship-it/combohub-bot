@@ -99,20 +99,19 @@ const commands = [
     .setDefaultMemberPermissions(PermissionsBitField.Flags.Administrator),
   new SlashCommandBuilder()
     .setName('wyniki')
-    .setDescription('Wyślij wynik i spinguj gracza')
+    .setDescription('Wyślij wynik rekrutacji i spinguj gracza')
     .addUserOption((o) => o.setName('gracz').setDescription('Gracz do spingowania').setRequired(true))
     .addStringOption((o) =>
       o
         .setName('status')
-        .setDescription('Status wyniku')
+        .setDescription('Status rekrutacji')
         .setRequired(true)
         .addChoices(
-          { name: '✅ Przyjęte', value: 'przyjete' },
+          { name: '✅ Przyjęte (1. etap → 2. etap)', value: 'przyjete' },
           { name: '❌ Odrzucone', value: 'odrzucone' }
         )
     )
-    .addStringOption((o) => o.setName('wynik').setDescription('Np. 3:1 / Awans / Powód').setRequired(true))
-    .addStringOption((o) => o.setName('opis').setDescription('Dodatkowy opis').setRequired(false))
+    .addStringOption((o) => o.setName('opis').setDescription('Dodatkowy opis (np. powód)').setRequired(false))
     .setDefaultMemberPermissions(PermissionsBitField.Flags.ManageMessages),
   new SlashCommandBuilder()
     .setName('weryfikacja')
@@ -352,29 +351,32 @@ client.on('interactionCreate', async (i) => {
     if (i.isChatInputCommand() && i.commandName === 'wyniki') {
       const targetUser = i.options.getUser('gracz', true);
       const status = i.options.getString('status', true);
-      const resultText = i.options.getString('wynik', true);
       const desc = i.options.getString('opis');
 
       const isAccepted = status === 'przyjete';
       const statusLabel = isAccepted ? '✅ PRZYJĘTE' : '❌ ODRZUCONE';
       const color = isAccepted ? 0x22c55e : 0xef4444;
-
       const avatarUrl = targetUser.displayAvatarURL({ extension: 'png', size: 256 });
+
+      const descriptionText = isAccepted
+        ? `Gratulacje <@${targetUser.id}>! 🎉\n\n` +
+          `Przeszedłeś **1. etap rekrutacji** i **dostałeś się do 2. etapu**!\n` +
+          `Otwórz teraz **ticket o rekrutację** na <#${config.channels.createTicket}>, abyśmy mogli przejść do dalszych kroków.` +
+          (desc ? `\n\n**Dodatkowe informacje:**\n${desc}` : '')
+        : `Niestety <@${targetUser.id}>, Twoje podanie zostało **odrzucone**.\n\n` +
+          `Nie poddawaj się — możesz spróbować ponownie w kolejnej rekrutacji!` +
+          (desc ? `\n\n**Powód / opis:**\n${desc}` : '');
+
       const files = [];
       const bannerPath = path.join(__dirname, config.bannerFile);
       const hasBanner = Boolean(config.bannerFile && fs.existsSync(bannerPath));
 
       const embed = new EmbedBuilder()
         .setColor(color)
-        .setTitle(`🏆 ${config.brandName} — Wyniki (${statusLabel})`)
+        .setTitle(`🏆 ${config.brandName} — Wyniki Rekrutacji (${statusLabel})`)
         .setThumbnail(avatarUrl)
-        .setDescription(
-          `**Gracz:** <@${targetUser.id}>\n` +
-            `**Status:** **${statusLabel}**\n` +
-            `**Wynik:** **${resultText}**` +
-            (desc ? `\n**Opis:** ${desc}` : '')
-        )
-        .setFooter({ text: `${config.brandName} • System wyników` })
+        .setDescription(descriptionText)
+        .setFooter({ text: `${config.brandName} • System rekrutacji` })
         .setTimestamp();
 
       if (hasBanner) {
@@ -391,8 +393,38 @@ client.on('interactionCreate', async (i) => {
         files
       });
 
+      const logCh =
+        i.guild.channels.cache.get(config.channels.generalLogs) ||
+        (await i.guild.channels.fetch(config.channels.generalLogs).catch(() => null));
+      if (logCh?.isTextBased()) {
+        const logEmbed = new EmbedBuilder()
+          .setColor(color)
+          .setTitle(`📋 Log: Wynik Rekrutacji (${statusLabel})`)
+          .setThumbnail(avatarUrl)
+          .addFields(
+            { name: 'Gracz', value: `<@${targetUser.id}> (\`${targetUser.tag}\`)`, inline: true },
+            { name: 'Wystawił', value: `<@${i.user.id}> (\`${i.user.tag}\`)`, inline: true },
+            { name: 'Status', value: `**${statusLabel}**`, inline: true },
+            {
+              name: 'Szczegóły',
+              value: isAccepted
+                ? 'Gracz przeszedł 1. etap rekrutacji i dostał się do 2. etapu (poproszony o ticket).'
+                : 'Podanie zostało odrzucone.',
+              inline: false
+            }
+          )
+          .setFooter({ text: `${config.brandName} • ID gracza: ${targetUser.id}` })
+          .setTimestamp();
+
+        if (desc) {
+          logEmbed.addFields({ name: 'Opis / Powód', value: desc.slice(0, 1024), inline: false });
+        }
+
+        await logCh.send({ embeds: [logEmbed] }).catch(() => {});
+      }
+
       return i.reply({
-        content: `Wysłano wynik (${statusLabel}) dla <@${targetUser.id}> na <#${resultsChannel.id}>.`,
+        content: `✅ Wysłano wynik (${statusLabel}) dla <@${targetUser.id}> na <#${resultsChannel.id}>.`,
         flags: MessageFlags.Ephemeral
       });
     }
@@ -425,7 +457,7 @@ client.on('interactionCreate', async (i) => {
           .setColor(0x7c3aed)
           .setTitle(`🏆 ${config.brandName} — Wyniki`)
           .setDescription(
-            'Tutaj publikowane są wyniki meczów, eventów i zgłoszeń. Aby spingować gracza, użyj `/wyniki`.'
+            'Tutaj publikowane są wyniki rekrutacji, meczów i eventów. Aby spingować gracza, użyj `/wyniki`.'
           );
         const files = getBrandAttachments(embed);
         await i.channel.send({ embeds: [embed], files });
