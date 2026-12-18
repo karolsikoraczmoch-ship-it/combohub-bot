@@ -21,7 +21,9 @@ function loadData() {
 }
 
 function saveData(data) {
-  fs.writeFileSync(STATS_FILE, JSON.stringify(data, null, 2), 'utf8');
+  const tmpFile = `${STATS_FILE}.tmp`;
+  fs.writeFileSync(tmpFile, JSON.stringify(data, null, 2), 'utf8');
+  fs.renameSync(tmpFile, STATS_FILE);
 }
 
 function getWarsawParts(date = new Date()) {
@@ -71,22 +73,54 @@ function isStaff(member, config) {
   return Boolean(member && config.roles.staffIds.some((id) => member.roles.cache.has(id)));
 }
 
-function buildDailyHistoryStrip(rec, config) {
+function buildNormCalendar(rec, config) {
   const target = config.scoring.dailyPercentTarget ?? 100;
-  const keep = config.scoring.historyDaysToKeep ?? 7;
-  const history = (rec.dayHistory || []).slice(-keep);
-  if (!history.length) return 'Brak zakończonych dni';
+  const history = (rec.dayHistory || []).slice(-29);
+  const entries = [
+    ...history.map((h) => h.percent >= target),
+    rec.totalPercent >= target
+  ];
 
-  return history
-    .map((entry) => `${entry.percent >= target ? '🟩' : '🟥'} \`${entry.date.slice(5)}\` **${entry.percent}%**`)
-    .join(' • ');
+  const totalCells = 30;
+  const cells = [];
+  for (let i = 0; i < totalCells; i++) {
+    const idx = i - (totalCells - entries.length);
+    if (idx < 0) {
+      cells.push('⬜');
+    } else {
+      cells.push(entries[idx] ? '🟩' : '🟥');
+    }
+  }
+
+  return [
+    cells.slice(0, 10).join(''),
+    cells.slice(10, 20).join(''),
+    cells.slice(20, 30).join('')
+  ].join('\n');
 }
 
-function buildCurrentBlocks(pct, config) {
+function getStaffRank(guild, memberId, config, data) {
+  const members = guild.members.cache;
+  const list = [];
+  for (const [, m] of members) {
+    if (m.user.bot || !isStaff(m, config)) continue;
+    const rec = ensureUser(data, m.id);
+    recalc(rec, config);
+    list.push({ id: m.id, points: rec.points, totalPercent: rec.totalPercent });
+  }
+  list.sort((a, b) => b.points - a.points || b.totalPercent - a.totalPercent);
+  return list.findIndex((x) => x.id === memberId);
+}
+
+function buildWarningsList(rec, config) {
   const target = config.scoring.dailyPercentTarget ?? 100;
-  if (pct >= target) return '🟩🟩🟩🟩🟩';
-  const filled = Math.min(4, Math.floor((pct / target) * 5));
-  return `${'🟥'.repeat(Math.max(1, filled))}${'⬜'.repeat(Math.max(0, 5 - Math.max(1, filled)))}`;
+  const warnings = [];
+  const failedDays = (rec.dayHistory || []).filter((d) => d.percent < target).length;
+  if (failedDays > 0) warnings.push(`Niewyrobiona norma w historii: ${failedDays} dni`);
+  if (rec.totalPercent < target && (rec.ticketMessages > 0 || rec.ticketsClosed > 0)) {
+    warnings.push(`Dzisiejsza norma poniżej ${target}%`);
+  }
+  return warnings.length ? warnings.map((w) => `• ${w}`).join('\n') : '• Brak';
 }
 
 async function checkScheduledResets(guild, config) {
@@ -94,7 +128,7 @@ async function checkScheduledResets(guild, config) {
   const p = getWarsawParts(now);
   const dayKey = `${p.year}-${p.month}-${p.day}`;
   const target = config.scoring.dailyPercentTarget ?? 100;
-  const keep = config.scoring.historyDaysToKeep ?? 7;
+  const keep = config.scoring.historyDaysToKeep ?? 30;
   const data = loadData();
   let changed = false;
 
@@ -208,20 +242,26 @@ async function syncAdminBoard(guild, member, config) {
   recalc(rec, config);
 
   const target = config.scoring.dailyPercentTarget ?? 100;
-  const passedToday = rec.totalPercent >= target;
+  const rankIdx = getStaffRank(guild, member.id, config, data);
+  const isTopAdmin = rankIdx === 0 && rec.points > 0;
 
   const embed = new EmbedBuilder()
-    .setColor(passedToday ? 0x22c55e : 0xef4444)
-    .setAuthor({ name: member.user.username, iconURL: member.user.displayAvatarURL({ extension: 'png', size: 256 }) })
+    .setColor(0xf97316)
+    .setTitle('👑 TWOJE STATYSTYKI 👑')
+    .setThumbnail(member.user.displayAvatarURL({ extension: 'png', size: 256 }))
     .setDescription(
-      `${buildCurrentBlocks(rec.totalPercent, config)} **${passedToday ? 'ZALICZONE (100%+)' : 'NIEZALICZONE (<100%)'}**\n` +
-        `**Wiadomości na ticketach:** ${rec.ticketMessages} (${rec.msgPercent}%)\n` +
-        `**Zamknięte tickety:** ${rec.ticketsClosed} (${rec.ticketPercent}%)\n` +
-        `**Dzisiejsze % (reset 00:00):** **${rec.totalPercent}%** / ${target}%\n` +
-        `**Punkty (reset nd 00:00):** **${rec.points}**\n` +
-        `**Historia dni:** ${buildDailyHistoryStrip(rec, config)}`
+      `${isTopAdmin ? '**JESTEŚ NAJLEPSZYM ADMINISTRATOREM Brawo!**\n\n' : ''}` +
+        `Dzisiaj wysłałeś **${rec.ticketMessages}** pomocnych wiadomości oraz zamknąłeś **${rec.ticketsClosed}** tickety!\n` +
+        `Wyrobiłeś dzisiaj **${rec.totalPercent}%** normy! (cel: ${target}%)\n\n` +
+        `**Obciążenia:**\n${buildWarningsList(rec, config)}\n\n` +
+        `🏆 Posiadasz: **${rec.points}** punktów\n\n` +
+        `**Kalendarz normy**\n${buildNormCalendar(rec, config)}`
     )
-    .setFooter({ text: `${config.brandName} • % reset codziennie 00:00 • pkt reset nd 00:00` });
+    .setFooter({
+      text: `${config.brandName}`,
+      iconURL: guild.iconURL({ extension: 'png', size: 128 }) || undefined
+    })
+    .setTimestamp();
 
   const msgs = await primary.messages.fetch({ limit: 5 }).catch(() => null);
   const botMsg = msgs?.find((m) => m.author.id === guild.client.user.id);
@@ -255,26 +295,24 @@ async function syncTopsBoard(guild, config) {
   }
 
   list.sort((a, b) => b.points - a.points || b.totalPercent - a.totalPercent);
+  const top3 = list.slice(0, 3);
   const target = config.scoring.dailyPercentTarget ?? 100;
-  const fmt = (arr) =>
-    arr
-      .map(
-        (item, i) =>
-          `${i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : `**${i + 1}.**`} <@${item.id}> — **${item.points} pkt** (${item.totalPercent}% ${item.totalPercent >= target ? '🟩' : '🟥'})${i < 3 ? ' *oby tak dalej!*' : ''}`
-      )
-      .join('\n') || 'Brak';
 
-  const worst = list.length > 1 ? list[list.length - 1] : null;
+  const top3Text = top3.length
+    ? top3
+        .map((item, i) => {
+          const medal = i === 0 ? '🥇' : i === 1 ? '🥈' : '🥉';
+          const status = item.totalPercent >= target ? '🟩' : '🟥';
+          return `${medal} <@${item.id}> — **${item.points} pkt** (${item.totalPercent}% ${status})`;
+        })
+        .join('\n')
+    : 'Brak';
+
   const embed = new EmbedBuilder()
-    .setColor(0x7c3aed)
-    .setTitle(`${config.brandName} — Topki Administracji`)
-    .addFields(
-      { name: '👑 TOP 1 ADM', value: list[0] ? `<@${list[0].id}> — **${list[0].points} pkt** (${list[0].totalPercent}%)` : 'Brak', inline: false },
-      { name: '🔥 TOP 5', value: fmt(list.slice(0, 5)), inline: false },
-      { name: '📊 TOP 10', value: fmt(list.slice(0, 10)), inline: false },
-      { name: '⚠️ Najgorszy wynik', value: worst ? `<@${worst.id}> — **${worst.points} pkt** — *weź się do roboty!*` : 'Brak', inline: false }
-    )
-    .setFooter({ text: 'Punkty: reset niedziela 00:00 • Procenty: test i reset codziennie 00:00' })
+    .setColor(0xf97316)
+    .setTitle(`👑 ${config.brandName} — TOP 3 Administracji`)
+    .setDescription(top3Text)
+    .setFooter({ text: 'Punkty: reset niedziela 00:00 • Norma: reset codziennie 00:00' })
     .setTimestamp();
 
   const msgs = await ch.messages.fetch({ limit: 5 }).catch(() => null);
