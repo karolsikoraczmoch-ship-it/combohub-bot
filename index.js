@@ -42,24 +42,127 @@ const client = new Client({
 
 const ticketMeta = new Map();
 
-async function sendGeneralLog(guild, title, description, color = 0x3b82f6) {
+async function sendGeneralLog(guild, title, description, color = 0x3b82f6, avatarUrl = null, footerText = null) {
   const ch =
     guild?.channels.cache.get(config.channels.generalLogs) ||
     (await guild?.channels.fetch(config.channels.generalLogs).catch(() => null));
   if (!ch?.isTextBased()) return;
-  await ch
-    .send({
-      embeds: [new EmbedBuilder().setColor(color).setTitle(title).setDescription(description).setTimestamp()]
-    })
-    .catch(() => {});
+
+  const embed = new EmbedBuilder()
+    .setColor(color)
+    .setTitle(title)
+    .setDescription(description)
+    .setFooter({ text: footerText || `${config.brandName} • Logi ogólne` })
+    .setTimestamp();
+
+  if (avatarUrl) embed.setThumbnail(avatarUrl);
+  await ch.send({ embeds: [embed] }).catch((err) => console.error('[GENERAL LOG]', err));
 }
 
-async function sendTicketLog(guild, embed) {
+async function sendTicketLog(guild, embed, files = []) {
   const ch =
     guild?.channels.cache.get(config.channels.ticketLogs) ||
     (await guild?.channels.fetch(config.channels.ticketLogs).catch(() => null));
   if (!ch?.isTextBased()) return;
-  await ch.send({ embeds: [embed] }).catch(() => {});
+  await ch.send({ embeds: [embed], files }).catch((err) => console.error('[TICKET LOG]', err));
+}
+
+async function fetchAllMessages(channel, maxMessages = 500) {
+  const all = [];
+  let lastId = null;
+
+  while (all.length < maxMessages) {
+    const batch = await channel.messages
+      .fetch({ limit: 100, ...(lastId ? { before: lastId } : {}) })
+      .catch(() => null);
+    if (!batch || batch.size === 0) break;
+    all.push(...batch.values());
+    lastId = batch.last().id;
+    if (batch.size < 100) break;
+  }
+
+  return all.reverse();
+}
+
+function escapeHtml(str = '') {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function buildTicketTranscriptHtml(channel, meta, messages) {
+  const rows = messages
+    .map((m) => {
+      const time = new Date(m.createdTimestamp).toLocaleString('pl-PL', { timeZone: 'Europe/Warsaw' });
+      const avatar = m.author?.displayAvatarURL({ extension: 'png', size: 64 }) || '';
+      const authorName = escapeHtml(m.author?.tag || m.author?.username || 'Nieznany');
+      const content = escapeHtml(m.content || '').replace(/\n/g, '<br>');
+      const attachments = m.attachments?.size
+        ? [...m.attachments.values()]
+            .map(
+              (a) =>
+                `<div><a href="${escapeHtml(a.url)}" target="_blank">📎 ${escapeHtml(a.name || 'załącznik')}</a></div>`
+            )
+            .join('')
+        : '';
+      const embedsNote = m.embeds?.length
+        ? `<div class="embed-note">📋 Embed: ${escapeHtml(m.embeds[0].title || '(bez tytułu)')}</div>`
+        : '';
+
+      return `
+        <div class="msg">
+          <img class="avatar" src="${escapeHtml(avatar)}" alt="">
+          <div class="body">
+            <div class="header">
+              <span class="author">${authorName}</span>
+              <span class="time">${escapeHtml(time)}</span>
+            </div>
+            ${content ? `<div class="content">${content}</div>` : ''}
+            ${embedsNote}
+            ${attachments}
+          </div>
+        </div>`;
+    })
+    .join('\n');
+
+  return `<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8">
+  <title>Transkrypt — ${escapeHtml(channel.name)}</title>
+  <style>
+    body { background: #1e1f22; color: #dbdee1; font-family: Arial, sans-serif; margin: 0; padding: 24px; }
+    .card { max-width: 960px; margin: 0 auto; background: #2b2d31; border-radius: 10px; padding: 20px; border: 1px solid #3f4147; }
+    h1 { margin: 0 0 8px; color: #f97316; font-size: 22px; }
+    .meta { color: #b5bac1; font-size: 13px; margin-bottom: 20px; padding-bottom: 12px; border-bottom: 1px solid #3f4147; }
+    .msg { display: flex; gap: 12px; padding: 10px 0; border-bottom: 1px solid #383a40; }
+    .msg:last-child { border-bottom: none; }
+    .avatar { width: 40px; height: 40px; border-radius: 50%; object-fit: cover; flex-shrink: 0; }
+    .header { display: flex; gap: 8px; align-items: baseline; margin-bottom: 4px; }
+    .author { font-weight: bold; color: #ffffff; }
+    .time { font-size: 11px; color: #949ba4; }
+    .content { line-height: 1.45; word-break: break-word; }
+    .embed-note { margin-top: 6px; padding: 6px 10px; background: #1e1f22; border-left: 3px solid #f97316; border-radius: 4px; font-size: 13px; color: #e2e8f0; }
+    a { color: #60a5fa; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>🎫 Transkrypt: #${escapeHtml(channel.name)}</h1>
+    <div class="meta">
+      Kategoria: <b>${escapeHtml(meta.categoryLabel || '-')}</b> •
+      Otworzył(a): <b>${escapeHtml(meta.openerId || '-')}</b> •
+      Przejął: <b>${escapeHtml(meta.claimedBy || '-')}</b> •
+      Wiadomości: <b>${messages.length}</b>
+    </div>
+    ${rows || '<p>Brak wiadomości w tym tickecie.</p>'}
+  </div>
+</body>
+</html>`;
 }
 
 function getBrandAttachments(embed) {
@@ -215,12 +318,25 @@ client.on('guildMemberAdd', async (m) => {
   }
 
   STATS.syncAdminBoard(m.guild, m, config).catch((e) => console.error('[STATS SYNC]', e));
-  sendGeneralLog(m.guild, 'Wejście', `<@${m.id}> (${m.user.tag})`, 0x22c55e).catch(() => {});
+  sendGeneralLog(
+    m.guild,
+    '📥 Wejście na serwer',
+    `**Użytkownik:** <@${m.id}> (\`${m.user.tag}\`)\n**ID:** \`${m.id}\``,
+    0x22c55e,
+    m.user.displayAvatarURL({ extension: 'png', size: 256 })
+  ).catch(() => {});
 });
 
 client.on('guildMemberRemove', (m) =>
-  sendGeneralLog(m.guild, 'Wyjście', `${m.user?.tag || m.id}`, 0xef4444)
+  sendGeneralLog(
+    m.guild,
+    '📤 Wyjście z serwera',
+    `**Użytkownik:** ${m.user?.tag || m.id} (<@${m.id}>)\n**ID:** \`${m.id}\``,
+    0xef4444,
+    m.user?.displayAvatarURL({ extension: 'png', size: 256 }) || null
+  )
 );
+
 client.on('guildMemberUpdate', async (o, n) => {
   STATS.syncAdminBoard(n.guild, n, config).catch(() => {});
   const added = n.roles.cache.filter((r) => !o.roles.cache.has(r.id));
@@ -228,56 +344,81 @@ client.on('guildMemberUpdate', async (o, n) => {
   if (added.size || removed.size) {
     await sendGeneralLog(
       n.guild,
-      'Zmiana ról',
-      `<@${n.id}>\n+ ${added.map((r) => `<@&${r.id}>`).join(', ') || 'brak'}\n- ${removed.map((r) => `<@&${r.id}>`).join(', ') || 'brak'}`,
-      0xf59e0b
+      '🔄 Zmiana ról',
+      `**Gracz:** <@${n.id}> (\`${n.user.tag}\`)\n` +
+        `**Dodano:** ${added.map((r) => `<@&${r.id}>`).join(', ') || 'brak'}\n` +
+        `**Usunięto:** ${removed.map((r) => `<@&${r.id}>`).join(', ') || 'brak'}`,
+      0xf59e0b,
+      n.user.displayAvatarURL({ extension: 'png', size: 256 })
     );
   }
 });
-client.on('guildBanAdd', (b) => sendGeneralLog(b.guild, 'Ban', `${b.user.tag} (${b.user.id})`, 0xdc2626));
-client.on('guildBanRemove', (b) => sendGeneralLog(b.guild, 'Unban', `${b.user.tag} (${b.user.id})`, 0x16a34a));
-client.on(
-  'channelCreate',
-  (c) =>
-    c.guild &&
-    !c.topic?.startsWith('ticket:') &&
-    !c.topic?.startsWith('combo-stats:') &&
-    sendGeneralLog(c.guild, 'Utworzono kanał', `<#${c.id}>`, 0x22c55e)
+
+client.on('guildBanAdd', (b) =>
+  sendGeneralLog(
+    b.guild,
+    '🔨 Ban',
+    `**Użytkownik:** ${b.user.tag} (<@${b.user.id}>)\n**ID:** \`${b.user.id}\``,
+    0xdc2626,
+    b.user.displayAvatarURL({ extension: 'png', size: 256 })
+  )
 );
-client.on(
-  'channelDelete',
-  (c) =>
-    c.guild &&
-    !c.topic?.startsWith('ticket:') &&
-    !c.topic?.startsWith('combo-stats:') &&
-    sendGeneralLog(c.guild, 'Usunięto kanał', `#${c.name}`, 0xef4444)
+
+client.on('guildBanRemove', (b) =>
+  sendGeneralLog(
+    b.guild,
+    '✅ Unban',
+    `**Użytkownik:** ${b.user.tag} (<@${b.user.id}>)\n**ID:** \`${b.user.id}\``,
+    0x16a34a,
+    b.user.displayAvatarURL({ extension: 'png', size: 256 })
+  )
 );
-client.on('roleCreate', (r) => sendGeneralLog(r.guild, 'Utworzono rolę', `<@&${r.id}>`, 0x22c55e));
-client.on('roleDelete', (r) => sendGeneralLog(r.guild, 'Usunięto rolę', r.name, 0xef4444));
-client.on(
-  'messageDelete',
-  (m) =>
-    m.guild &&
-    !m.author?.bot &&
-    sendGeneralLog(
-      m.guild,
-      'Usunięto wiadomość',
-      `<@${m.author?.id}> na <#${m.channel.id}>: ${m.content?.slice(0, 400) || '(brak)'}`,
-      0x64748b
-    )
+
+client.on('channelCreate', (c) =>
+  c.guild &&
+  !c.topic?.startsWith('ticket:') &&
+  !c.topic?.startsWith('combo-stats:') &&
+  sendGeneralLog(c.guild, '📁 Utworzono kanał', `**Kanał:** <#${c.id}> (\`#${c.name}\`)`, 0x22c55e)
 );
-client.on(
-  'messageUpdate',
-  (o, n) =>
-    n.guild &&
-    !n.author?.bot &&
-    o.content !== n.content &&
-    sendGeneralLog(
-      n.guild,
-      'Edytowano wiadomość',
-      `<@${n.author.id}> na <#${n.channel.id}>\nPrzed: ${o.content?.slice(0, 200)}\nPo: ${n.content?.slice(0, 200)}`,
-      0x38bdf8
-    )
+
+client.on('channelDelete', (c) =>
+  c.guild &&
+  !c.topic?.startsWith('ticket:') &&
+  !c.topic?.startsWith('combo-stats:') &&
+  sendGeneralLog(c.guild, '🗑️ Usunięto kanał', `**Nazwa:** \`#${c.name}\``, 0xef4444)
+);
+
+client.on('roleCreate', (r) =>
+  sendGeneralLog(r.guild, '➕ Utworzono rolę', `**Rola:** <@&${r.id}> (\`${r.name}\`)`, 0x22c55e)
+);
+
+client.on('roleDelete', (r) =>
+  sendGeneralLog(r.guild, '➖ Usunięto rolę', `**Nazwa:** \`${r.name}\``, 0xef4444)
+);
+
+client.on('messageDelete', (m) =>
+  m.guild &&
+  !m.author?.bot &&
+  sendGeneralLog(
+    m.guild,
+    '🗑️ Usunięto wiadomość',
+    `**Autor:** <@${m.author?.id}> (\`${m.author?.tag || m.author?.id}\`)\n**Kanał:** <#${m.channel.id}>\n**Treść:**\n${m.content?.slice(0, 600) || '(brak treści / załącznik)'}`,
+    0x64748b,
+    m.author?.displayAvatarURL({ extension: 'png', size: 256 }) || null
+  )
+);
+
+client.on('messageUpdate', (o, n) =>
+  n.guild &&
+  !n.author?.bot &&
+  o.content !== n.content &&
+  sendGeneralLog(
+    n.guild,
+    '✏️ Edytowano wiadomość',
+    `**Autor:** <@${n.author.id}> (\`${n.author.tag}\`)\n**Kanał:** <#${n.channel.id}>\n**Przed:** ${o.content?.slice(0, 300) || '(brak)'}\n**Po:** ${n.content?.slice(0, 300) || '(brak)'}`,
+    0x38bdf8,
+    n.author.displayAvatarURL({ extension: 'png', size: 256 })
+  )
 );
 
 client.on('messageCreate', async (msg) => {
@@ -320,9 +461,10 @@ client.on('messageCreate', async (msg) => {
   if (warn) setTimeout(() => warn.delete().catch(() => {}), config.moderation.warnDeleteMs);
   await sendGeneralLog(
     msg.guild,
-    'Auto-moderacja',
-    `<@${m.id}> — ${reason} (**${label}**) na <#${msg.channel.id}>`,
-    0xef4444
+    '🛡️ Auto-moderacja',
+    `**Gracz:** <@${m.id}> (\`${msg.author.tag}\`)\n**Powód:** ${reason} (**${label}**)\n**Kanał:** <#${msg.channel.id}>`,
+    0xef4444,
+    msg.author.displayAvatarURL({ extension: 'png', size: 256 })
   );
 });
 
@@ -337,9 +479,10 @@ client.on('interactionCreate', async (i) => {
       await member.roles.add(config.roles.player).catch((err) => console.error('[VERIFY CMD]', err));
       await sendGeneralLog(
         i.guild,
-        'Weryfikacja (ręczna)',
-        `<@${member.id}> → <@&${config.roles.player}> (przez <@${i.user.id}>)`,
-        0x22c55e
+        '✅ Weryfikacja (ręczna)',
+        `**Gracz:** <@${member.id}> → <@&${config.roles.player}>\n**Przez:** <@${i.user.id}>`,
+        0x22c55e,
+        targetUser.displayAvatarURL({ extension: 'png', size: 256 })
       );
       return i.reply({
         content: `✅ Zweryfikowano <@${member.id}> i nadano rolę <@&${config.roles.player}>.`,
@@ -673,18 +816,42 @@ client.on('interactionCreate', async (i) => {
         await i.message.edit({ components: [disabledRow] }).catch(() => {});
 
         STATS.recordTicketClosed(i.user.id, config);
-        await sendTicketLog(
-          i.guild,
-          new EmbedBuilder()
-            .setColor(0xef4444)
-            .setTitle('Zamknięto ticket')
-            .addFields(
-              { name: 'Kanał', value: i.channel.name },
-              { name: 'Zamknął', value: `<@${i.user.id}>` },
-              { name: 'Kategoria', value: meta.categoryLabel || '-' }
-            )
-            .setTimestamp()
+
+        const openerId = meta.openerId || i.channel.topic?.match(/ticket:(\d+)/)?.[1] || null;
+        const openerUser = openerId ? await i.client.users.fetch(openerId).catch(() => null) : null;
+        const messages = await fetchAllMessages(i.channel, 500);
+        const transcriptHtml = buildTicketTranscriptHtml(
+          i.channel,
+          { ...meta, openerId, claimedBy },
+          messages
         );
+        const transcriptFile = new AttachmentBuilder(Buffer.from(transcriptHtml, 'utf8'), {
+          name: `transkrypt-${i.channel.name}.html`
+        });
+
+        const logEmbed = new EmbedBuilder()
+          .setColor(0xef4444)
+          .setTitle('🔒 Zamknięto ticket — zapis rozmowy')
+          .setThumbnail(
+            openerUser?.displayAvatarURL({ extension: 'png', size: 256 }) ||
+              i.user.displayAvatarURL({ extension: 'png', size: 256 })
+          )
+          .addFields(
+            { name: 'Kanał', value: `\`#${i.channel.name}\``, inline: true },
+            { name: 'Kategoria', value: meta.categoryLabel || '-', inline: true },
+            { name: 'Wiadomości', value: `${messages.length}`, inline: true },
+            { name: 'Otworzył(a)', value: openerId ? `<@${openerId}>` : '-', inline: true },
+            { name: 'Przejął', value: claimedBy ? `<@${claimedBy}>` : '-', inline: true },
+            { name: 'Zamknął', value: `<@${i.user.id}>`, inline: true }
+          )
+          .setDescription(
+            '📎 Pełny zapis rozmowy znajdziesz w załączonym pliku **`.html`** powyżej — kliknij, aby pobrać i otworzyć w przeglądarce.'
+          )
+          .setFooter({ text: `${config.brandName} • System Ticketów` })
+          .setTimestamp();
+
+        await sendTicketLog(i.guild, logEmbed, [transcriptFile]);
+
         await i.reply({ content: 'Usuwanie za **5 sekund**...' });
         setTimeout(async () => {
           ticketMeta.delete(i.channel.id);
@@ -712,7 +879,13 @@ client.on('interactionCreate', async (i) => {
         });
       }
       await member.roles.add(config.roles.player).catch((err) => console.error('[VERIFY SUBMIT]', err));
-      await sendGeneralLog(i.guild, 'Weryfikacja', `<@${i.user.id}> → <@&${config.roles.player}>`, 0x22c55e);
+      await sendGeneralLog(
+        i.guild,
+        '✅ Weryfikacja',
+        `**Gracz:** <@${i.user.id}> → <@&${config.roles.player}>`,
+        0x22c55e,
+        i.user.displayAvatarURL({ extension: 'png', size: 256 })
+      );
       return i.reply({ content: '✅ Zweryfikowano! Nadano rolę gracza.', flags: MessageFlags.Ephemeral });
     }
 
