@@ -14,12 +14,14 @@ const {
   ActionRowBuilder,
   ButtonBuilder,
   ButtonStyle,
+  StringSelectMenuBuilder,
   ModalBuilder,
   TextInputBuilder,
   TextInputStyle,
   ChannelType,
   PermissionsBitField,
-  AttachmentBuilder
+  AttachmentBuilder,
+  MessageFlags
 } = require('discord.js');
 const config = require('./config');
 const STATS = require('./stats');
@@ -52,6 +54,21 @@ async function sendTicketLog(guild, embed) {
   await ch.send({ embeds: [embed] }).catch(() => {});
 }
 
+function getBrandAttachments(embed) {
+  const files = [];
+  const logoPath = path.join(__dirname, config.logoFile);
+  const bannerPath = path.join(__dirname, config.bannerFile);
+  if (config.logoFile && fs.existsSync(logoPath)) {
+    files.push(new AttachmentBuilder(logoPath, { name: config.logoFile }));
+    embed?.setThumbnail(`attachment://${config.logoFile}`);
+  }
+  if (config.bannerFile && fs.existsSync(bannerPath)) {
+    files.push(new AttachmentBuilder(bannerPath, { name: config.bannerFile }));
+    embed?.setImage(`attachment://${config.bannerFile}`);
+  }
+  return files;
+}
+
 const blockedDomainsPattern = config.moderation.blockedDomains.map((d) => d.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
 const linkDomainRegex = new RegExp(
   `(https?:\\/\\/|discord\\.gg\\/|discordapp\\.com\\/invite\\/|www\\.|(?:^|[\\s<([\]"'])[a-z0-9-]+(?:\\.[a-z0-9-]+)*\\.(?:${blockedDomainsPattern})(?=$|[\\s>)\\]"'.!?,;:/]))`,
@@ -63,10 +80,17 @@ const commands = [
   new SlashCommandBuilder()
     .setName('panel')
     .setDescription('Panele ComboHub.pl')
-    .addSubcommand((s) => s.setName('tickety').setDescription('Panel ticketów'))
+    .addSubcommand((s) => s.setName('tickety').setDescription('Panel ticketów (lista)'))
     .addSubcommand((s) => s.setName('weryfikacja').setDescription('Panel weryfikacji'))
     .addSubcommand((s) => s.setName('wyniki').setDescription('Embed wyników'))
-    .setDefaultMemberPermissions(PermissionsBitField.Flags.Administrator)
+    .setDefaultMemberPermissions(PermissionsBitField.Flags.Administrator),
+  new SlashCommandBuilder()
+    .setName('wyniki')
+    .setDescription('Wyślij wynik i spinguj gracza')
+    .addUserOption((o) => o.setName('gracz').setDescription('Gracz do spingowania').setRequired(true))
+    .addStringOption((o) => o.setName('wynik').setDescription('Np. Wygrana / 3:1 / Awans').setRequired(true))
+    .addStringOption((o) => o.setName('opis').setDescription('Dodatkowy opis').setRequired(false))
+    .setDefaultMemberPermissions(PermissionsBitField.Flags.ManageMessages)
 ].map((c) => c.toJSON());
 
 client.once('ready', async () => {
@@ -94,24 +118,64 @@ client.on('guildMemberAdd', async (m) => {
   await STATS.syncAdminBoard(m.guild, m, config).catch(() => {});
   const ch = m.guild.channels.cache.get(config.channels.welcome) || (await m.guild.channels.fetch(config.channels.welcome).catch(() => null));
   if (ch?.isTextBased()) {
-    const canvas = createCanvas(900, 260);
+    const canvas = createCanvas(960, 280);
     const ctx = canvas.getContext('2d');
-    ctx.fillStyle = '#0f172a';
-    ctx.fillRect(0, 0, 900, 260);
+
+    const grad = ctx.createLinearGradient(0, 0, 960, 280);
+    grad.addColorStop(0, '#090d16');
+    grad.addColorStop(0.6, '#1e1b4b');
+    grad.addColorStop(1, '#7c2d12');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 960, 280);
+
+    ctx.strokeStyle = 'rgba(249, 115, 22, 0.55)';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(14, 14, 932, 252);
+
     const avatar = await loadImage(m.user.displayAvatarURL({ extension: 'png', size: 256 }));
     ctx.save();
     ctx.beginPath();
-    ctx.arc(130, 130, 78, 0, Math.PI * 2);
+    ctx.arc(145, 140, 82, 0, Math.PI * 2);
     ctx.clip();
-    ctx.drawImage(avatar, 52, 52, 156, 156);
+    ctx.drawImage(avatar, 63, 58, 164, 164);
     ctx.restore();
-    ctx.fillStyle = '#fff';
-    ctx.font = 'bold 36px sans-serif';
-    ctx.fillText(`Witaj na ${config.brandName}!`, 245, 115);
-    ctx.fillStyle = '#cbd5e1';
-    ctx.font = '26px sans-serif';
-    ctx.fillText(`${m.user.username} • #${m.guild.memberCount}`, 245, 165);
-    await ch.send({ content: `Cześć <@${m.id}>! Zweryfikuj się na <#${config.channels.verification}>.`, files: [new AttachmentBuilder(canvas.toBuffer('image/png'), { name: 'welcome.png' })] });
+
+    ctx.strokeStyle = '#f97316';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.arc(145, 140, 82, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.fillStyle = '#fb923c';
+    ctx.font = 'bold 20px sans-serif';
+    ctx.fillText(config.brandName.toUpperCase(), 262, 82);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 42px sans-serif';
+    ctx.fillText(`Witaj, ${m.user.username}!`, 262, 136);
+
+    ctx.fillStyle = '#e2e8f0';
+    ctx.font = '24px sans-serif';
+    ctx.fillText(`Jesteś #${m.guild.memberCount} członkiem serwera`, 262, 184);
+
+    const embed = new EmbedBuilder()
+      .setColor(0xf97316)
+      .setTitle(`🎉 Nowy gracz na ${config.brandName}!`)
+      .setDescription(
+        `Cześć <@${m.id}>! Cieszymy się, że do nas dołączyłeś.\n\n` +
+          `• Zweryfikuj się na <#${config.channels.verification}>\n` +
+          `• Potrzebujesz pomocy? Sprawdź <#${config.channels.createTicket}>`
+      )
+      .setImage('attachment://welcome.png')
+      .setFooter({ text: `${config.brandName} • Powitalnia` })
+      .setTimestamp();
+
+    await ch.send({
+      content: `<@${m.id}>`,
+      allowedMentions: { users: [m.id] },
+      embeds: [embed],
+      files: [new AttachmentBuilder(canvas.toBuffer('image/png'), { name: 'welcome.png' })]
+    });
   }
   await sendGeneralLog(m.guild, 'Wejście', `<@${m.id}> (${m.user.tag})`, 0x22c55e);
 });
@@ -158,61 +222,126 @@ client.on('messageCreate', async (msg) => {
   const label = muteMinutes >= 60 ? `${muteMinutes / 60}h` : `${muteMinutes} min`;
 
   if (m.moderatable) await m.timeout(muteMinutes * 60 * 1000, reason).catch(() => {});
-  const warn = await msg.channel.send(`<@${m.id}> — ${reason}, mute **${label}**.`).catch(() => null);
+  const warn = await msg.channel.send({ content: `<@${m.id}> — ${reason}, mute **${label}**.`, allowedMentions: { users: [m.id] } }).catch(() => null);
   if (warn) setTimeout(() => warn.delete().catch(() => {}), config.moderation.warnDeleteMs);
   await sendGeneralLog(msg.guild, 'Auto-moderacja', `<@${m.id}> — ${reason} (**${label}**) na <#${msg.channel.id}>`, 0xef4444);
 });
 
 client.on('interactionCreate', async (i) => {
+  if (i.isChatInputCommand() && i.commandName === 'wyniki') {
+    const targetUser = i.options.getUser('gracz', true);
+    const resultText = i.options.getString('wynik', true);
+    const desc = i.options.getString('opis');
+
+    const embed = new EmbedBuilder()
+      .setColor(0x7c3aed)
+      .setTitle(`🏆 ${config.brandName} — Wyniki`)
+      .setDescription(`**Gracz:** <@${targetUser.id}>\n**Wynik:** **${resultText}**${desc ? `\n**Opis:** ${desc}` : ''}`)
+      .setTimestamp();
+
+    const files = getBrandAttachments(embed);
+    const resultsChannel = i.guild.channels.cache.get(config.channels.results) || i.channel;
+
+    await resultsChannel.send({
+      content: `<@${targetUser.id}>`,
+      allowedMentions: { users: [targetUser.id] },
+      embeds: [embed],
+      files
+    });
+
+    return i.reply({ content: `Wysłano wynik dla <@${targetUser.id}> na <#${resultsChannel.id}>.`, flags: MessageFlags.Ephemeral });
+  }
+
   if (i.isChatInputCommand() && i.commandName === 'panel') {
     const sub = i.options.getSubcommand();
+
     if (sub === 'weryfikacja') {
-      const row = new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('verify_player').setLabel('Zweryfikuj się').setStyle(ButtonStyle.Success));
-      await i.channel.send({ embeds: [new EmbedBuilder().setColor(0x22c55e).setTitle(`${config.brandName} — Weryfikacja`)], components: [row] });
-      return i.reply({ content: 'Wysłano.', ephemeral: true });
+      const row = new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId('verify_open_captcha').setLabel('✅ Zweryfikuj się').setStyle(ButtonStyle.Success)
+      );
+      const embed = new EmbedBuilder()
+        .setColor(0x22c55e)
+        .setTitle(`🛡️ ${config.brandName} — Weryfikacja`)
+        .setDescription(
+          'Kliknij przycisk poniżej i rozwiąż proste zadanie matematyczne (**4 + 4**), aby otrzymać dostęp do serwera.'
+        )
+        .setFooter({ text: `${config.brandName} • System weryfikacji` });
+
+      const files = getBrandAttachments(embed);
+      await i.channel.send({ embeds: [embed], components: [row], files });
+      return i.reply({ content: 'Wysłano.', flags: MessageFlags.Ephemeral });
     }
+
     if (sub === 'wyniki') {
-      const files = [];
-      const embed = new EmbedBuilder().setColor(0x7c3aed).setTitle(`${config.brandName} — Wyniki`);
-      if (fs.existsSync(path.join(__dirname, config.logoFile))) { files.push(new AttachmentBuilder(path.join(__dirname, config.logoFile), { name: config.logoFile })); embed.setThumbnail(`attachment://${config.logoFile}`); }
-      if (fs.existsSync(path.join(__dirname, config.bannerFile))) { files.push(new AttachmentBuilder(path.join(__dirname, config.bannerFile), { name: config.bannerFile })); embed.setImage(`attachment://${config.bannerFile}`); }
+      const embed = new EmbedBuilder()
+        .setColor(0x7c3aed)
+        .setTitle(`🏆 ${config.brandName} — Wyniki`)
+        .setDescription('Tutaj publikowane są wyniki meczów, eventów i zgłoszeń. Aby spingować gracza, użyj `/wyniki`.');
+      const files = getBrandAttachments(embed);
       await i.channel.send({ embeds: [embed], files });
-      return i.reply({ content: 'Wysłano.', ephemeral: true });
+      return i.reply({ content: 'Wysłano.', flags: MessageFlags.Ephemeral });
     }
+
     if (sub === 'tickety') {
-      const row1 = new ActionRowBuilder();
-      const row2 = new ActionRowBuilder();
-      config.ticketCategories.slice(0, 4).forEach((c) => row1.addComponents(new ButtonBuilder().setCustomId(`ticket_modal_${c.id}`).setLabel(c.label).setStyle(ButtonStyle.Secondary)));
-      config.ticketCategories.slice(4, 7).forEach((c) => row2.addComponents(new ButtonBuilder().setCustomId(`ticket_modal_${c.id}`).setLabel(c.label).setStyle(ButtonStyle.Secondary)));
-      await i.channel.send({ embeds: [new EmbedBuilder().setColor(0x5865f2).setTitle(`${config.brandName} — Tickety`)], components: [row1, row2] });
-      return i.reply({ content: 'Wysłano.', ephemeral: true });
+      const listText = config.ticketCategories.map((c, idx) => `**${idx + 1}.** ${c.label}`).join('\n');
+      const select = new StringSelectMenuBuilder()
+        .setCustomId('ticket_select_category')
+        .setPlaceholder('Wybierz kategorię ticketu z listy...')
+        .addOptions(
+          config.ticketCategories.map((c) => ({
+            label: c.label.slice(0, 100),
+            value: c.id
+          }))
+        );
+
+      const embed = new EmbedBuilder()
+        .setColor(0x5865f2)
+        .setTitle(`🎫 ${config.brandName} — Tickety`)
+        .setDescription(`Wybierz odpowiednią kategorię z listy poniżej:\n\n${listText}`)
+        .setFooter({ text: `${config.brandName} • Centrum pomocy` });
+
+      const row = new ActionRowBuilder().addComponents(select);
+      await i.channel.send({ embeds: [embed], components: [row] });
+      return i.reply({ content: 'Wysłano.', flags: MessageFlags.Ephemeral });
     }
   }
 
+  if (i.isStringSelectMenu() && i.customId === 'ticket_select_category') {
+    const cat = config.ticketCategories.find((c) => c.id === i.values[0]);
+    if (!cat) return;
+    const modal = new ModalBuilder().setCustomId(`ticket_submit_${cat.id}`).setTitle(cat.label.slice(0, 45));
+    modal.addComponents(new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('nick').setLabel('Nick w Minecraft').setStyle(TextInputStyle.Short).setRequired(true)));
+    if (cat.fields.includes('dowod')) modal.addComponents(new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('dowod').setLabel('Dowód na cheaty?').setStyle(TextInputStyle.Short).setRequired(true)));
+    if (cat.fields.includes('klip')) modal.addComponents(new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('klip').setLabel('Masz klipa?').setStyle(TextInputStyle.Short).setRequired(true)));
+    if (cat.fields.includes('premium')) modal.addComponents(new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('premium').setLabel('Minecraft Premium?').setStyle(TextInputStyle.Short).setRequired(true)));
+    if (cat.fields.includes('sytuacja')) modal.addComponents(new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('sytuacja').setLabel('Opisz sytuację').setStyle(TextInputStyle.Paragraph).setRequired(true)));
+    return i.showModal(modal);
+  }
+
   if (i.isButton()) {
-    if (i.customId === 'verify_player') {
-      await i.member.roles.add(config.roles.player).catch(() => {});
-      await sendGeneralLog(i.guild, 'Weryfikacja', `<@${i.user.id}> → <@&${config.roles.player}>`, 0x22c55e);
-      return i.reply({ content: 'Zweryfikowano.', ephemeral: true });
-    }
-    if (i.customId.startsWith('ticket_modal_')) {
-      const cat = config.ticketCategories.find((c) => c.id === i.customId.replace('ticket_modal_', ''));
-      if (!cat) return;
-      const modal = new ModalBuilder().setCustomId(`ticket_submit_${cat.id}`).setTitle(cat.label.slice(0, 45));
-      modal.addComponents(new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('nick').setLabel('Nick w Minecraft').setStyle(TextInputStyle.Short).setRequired(true)));
-      if (cat.fields.includes('dowod')) modal.addComponents(new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('dowod').setLabel('Dowód na cheaty?').setStyle(TextInputStyle.Short).setRequired(true)));
-      if (cat.fields.includes('klip')) modal.addComponents(new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('klip').setLabel('Masz klipa?').setStyle(TextInputStyle.Short).setRequired(true)));
-      if (cat.fields.includes('premium')) modal.addComponents(new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('premium').setLabel('Minecraft Premium?').setStyle(TextInputStyle.Short).setRequired(true)));
-      if (cat.fields.includes('sytuacja')) modal.addComponents(new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('sytuacja').setLabel('Opisz sytuację').setStyle(TextInputStyle.Paragraph).setRequired(true)));
+    if (i.customId === 'verify_open_captcha') {
+      const modal = new ModalBuilder().setCustomId('verify_captcha_submit').setTitle('Weryfikacja — matematyka');
+      modal.addComponents(
+        new ActionRowBuilder().addComponents(
+          new TextInputBuilder()
+            .setCustomId('answer')
+            .setLabel('Ile to jest 4 + 4?')
+            .setPlaceholder('Wpisz wynik...')
+            .setStyle(TextInputStyle.Short)
+            .setRequired(true)
+        )
+      );
       return i.showModal(modal);
     }
+
     if (i.customId === 'ticket_claim') {
       const meta = ticketMeta.get(i.channel.id);
       if (meta) meta.claimedBy = i.user.id;
       await i.channel.permissionOverwrites.edit(config.roles.ticketAccess, { ViewChannel: false }).catch(() => {});
       await i.channel.permissionOverwrites.edit(i.user.id, { ViewChannel: true, SendMessages: true, ReadMessageHistory: true }).catch(() => {});
-      await i.reply({ content: `Przejął: <@${i.user.id}>` });
+      await i.reply({ content: `Przejął: <@${i.user.id}>`, allowedMentions: { users: [i.user.id] } });
     }
+
     if (i.customId === 'ticket_close') {
       const meta = ticketMeta.get(i.channel.id) || {};
       STATS.recordTicketClosed(i.user.id, config);
@@ -225,6 +354,16 @@ client.on('interactionCreate', async (i) => {
         await STATS.syncTopsBoard(i.guild, config).catch(() => {});
       }, config.ticketCloseDelayMs);
     }
+  }
+
+  if (i.isModalSubmit() && i.customId === 'verify_captcha_submit') {
+    const answer = i.fields.getTextInputValue('answer').trim();
+    if (answer !== '8') {
+      return i.reply({ content: '❌ Zła odpowiedź! Spróbuj ponownie (**4 + 4**).', flags: MessageFlags.Ephemeral });
+    }
+    await i.member.roles.add(config.roles.player).catch(() => {});
+    await sendGeneralLog(i.guild, 'Weryfikacja', `<@${i.user.id}> → <@&${config.roles.player}>`, 0x22c55e);
+    return i.reply({ content: '✅ Zweryfikowano! Nadano rolę gracza.', flags: MessageFlags.Ephemeral });
   }
 
   if (i.isModalSubmit() && i.customId.startsWith('ticket_submit_')) {
@@ -251,8 +390,13 @@ client.on('interactionCreate', async (i) => {
       new ButtonBuilder().setCustomId('ticket_claim').setLabel('Przejmij ticket').setStyle(ButtonStyle.Primary),
       new ButtonBuilder().setCustomId('ticket_close').setLabel('Zamknij ticket').setStyle(ButtonStyle.Danger)
     );
-    await ch.send({ content: `<@${i.user.id}> <@&${config.roles.ticketAccess}>`, embeds: [new EmbedBuilder().setColor(0x5865f2).setTitle(cat.label).setDescription(`Nick: **${nick}**\n${extra}`)], components: [row] });
-    await i.reply({ content: `Utworzono: <#${ch.id}>`, ephemeral: true });
+    await ch.send({
+      content: `<@${i.user.id}> <@&${config.roles.ticketAccess}>`,
+      allowedMentions: { users: [i.user.id], roles: [config.roles.ticketAccess] },
+      embeds: [new EmbedBuilder().setColor(0x5865f2).setTitle(cat.label).setDescription(`Nick: **${nick}**\n${extra}`)],
+      components: [row]
+    });
+    await i.reply({ content: `Utworzono: <#${ch.id}>`, flags: MessageFlags.Ephemeral });
   }
 });
 
