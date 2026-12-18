@@ -4,6 +4,9 @@ const { ChannelType, PermissionsBitField, EmbedBuilder } = require('discord.js')
 
 const STATS_FILE = path.join(__dirname, 'admin_stats.json');
 
+const boardQueues = new Map();
+const topsQueue = { timer: null, running: false, pending: false, pendingGuild: null, pendingConfig: null };
+
 function loadData() {
   try {
     if (!fs.existsSync(STATS_FILE)) {
@@ -78,12 +81,18 @@ function isStaff(member, config) {
   return Boolean(member && member.roles?.cache && config.roles.staffIds.some((id) => member.roles.cache.has(id)));
 }
 
+function percentToEmoji(percent, target) {
+  if (percent >= target) return '🟩';
+  if (percent > 0) return '🟧';
+  return '🟥';
+}
+
 function buildNormCalendar(rec, config) {
   const target = config.scoring.dailyPercentTarget ?? 100;
   const history = (rec.dayHistory || []).slice(-29);
   const entries = [
-    ...history.map((h) => h.percent >= target),
-    rec.totalPercent >= target
+    ...history.map((h) => percentToEmoji(Number(h?.percent ?? 0), target)),
+    percentToEmoji(Number(rec.totalPercent ?? 0), target)
   ];
 
   const totalCells = 30;
@@ -91,7 +100,7 @@ function buildNormCalendar(rec, config) {
   for (let i = 0; i < totalCells; i++) {
     const idx = i - (totalCells - entries.length);
     if (idx < 0) cells.push('⬜');
-    else cells.push(entries[idx] ? '🟩' : '🟥');
+    else cells.push(entries[idx]);
   }
 
   const padRow = (arr) => arr.join('  ');
@@ -192,14 +201,16 @@ function recordTicketClosed(userId, config) {
   saveData(data);
 }
 
-async function syncAdminBoard(guild, member, config) {
+async function syncAdminBoardNow(guild, member, config) {
   const catId = config.channels.statsCategory;
   if (!guild || !member || !catId) return;
 
-  const channels = await guild.channels.fetch().catch((err) => {
-    console.error('[STATS CHANNELS FETCH]', err);
-    return null;
-  });
+  const channels = guild.channels.cache.size
+    ? guild.channels.cache
+    : await guild.channels.fetch().catch((err) => {
+        console.error('[STATS CHANNELS FETCH]', err);
+        return null;
+      });
   if (!channels) return;
 
   const marker = `combo-stats:${member.id}`;
@@ -253,16 +264,18 @@ async function syncAdminBoard(guild, member, config) {
   const rec = ensureUser(data, member.id);
   recalc(rec, config);
 
+  const target = config.scoring.dailyPercentTarget ?? 100;
   const rankIdx = getStaffRank(guild, member.id, config, data);
   const isTopAdmin = rankIdx === 0 && rec.points > 0;
+  const embedColor = rec.totalPercent >= target ? 0x22c55e : rec.totalPercent > 0 ? 0xf97316 : 0xef4444;
 
   const embed = new EmbedBuilder()
-    .setColor(0xf97316)
+    .setColor(embedColor)
     .setTitle('👑 TWOJE STATYSTYKI 👑')
     .setThumbnail(member.user.displayAvatarURL({ extension: 'png', size: 256 }))
     .setDescription(
       `${isTopAdmin ? '**JESTEŚ NAJLEPSZYM ADMINISTRATOREM Brawo!**\n\n' : ''}` +
-        `Dzisiaj wysłałeś **${rec.ticketMessages}** pomocnych wiadomości oraz zamknąłeś **${rec.ticketsClosed}** tickety!\n` +
+        `Dzisiaj wysłałeś **${rec.ticketMessages}** wiadomości oraz zamknąłeś **${rec.ticketsClosed}** tickety!\n` +
         `Wyrobiłeś dzisiaj **${rec.totalPercent}%** normy!\n\n` +
         `🏆 Posiadasz: **${rec.points}** punktów\n\n` +
         `**Kalendarz normy**\n${buildNormCalendar(rec, config)}`
@@ -279,6 +292,42 @@ async function syncAdminBoard(guild, member, config) {
   else await primary.send({ embeds: [embed] }).catch((err) => console.error('[STATS SEND]', err));
 }
 
+function syncAdminBoard(guild, member, config) {
+  if (!guild || !member) return Promise.resolve();
+  const key = `${guild.id}:${member.id}`;
+  let entry = boardQueues.get(key);
+  if (!entry) {
+    entry = { timer: null, running: false, pending: false, member, config };
+    boardQueues.set(key, entry);
+  }
+  entry.member = member;
+  entry.config = config;
+
+  const flush = async () => {
+    entry.timer = null;
+    if (entry.running) {
+      entry.pending = true;
+      return;
+    }
+    entry.running = true;
+    try {
+      await syncAdminBoardNow(guild, entry.member, entry.config);
+    } finally {
+      entry.running = false;
+      if (entry.pending) {
+        entry.pending = false;
+        entry.timer = setTimeout(flush, 300);
+      }
+    }
+  };
+
+  if (!entry.timer && !entry.running) {
+    return flush();
+  }
+  entry.pending = true;
+  return Promise.resolve();
+}
+
 async function syncAllStaffBoards(guild, config) {
   const members = await guild.members.fetch().catch((err) => {
     console.error('[STATS MEMBERS FETCH]', err);
@@ -287,12 +336,12 @@ async function syncAllStaffBoards(guild, config) {
   if (!members) return;
   for (const [, m] of members) {
     if (!m.user.bot && isStaff(m, config)) {
-      await syncAdminBoard(guild, m, config).catch(() => {});
+      await syncAdminBoardNow(guild, m, config).catch(() => {});
     }
   }
 }
 
-async function syncTopsBoard(guild, config) {
+async function syncTopsBoardNow(guild, config) {
   const ch =
     guild.channels.cache.get(config.channels.topsChannel) ||
     (await guild.channels.fetch(config.channels.topsChannel).catch((err) => {
@@ -304,14 +353,7 @@ async function syncTopsBoard(guild, config) {
     return;
   }
 
-  const members =
-    guild.members.cache.size > 1
-      ? guild.members.cache
-      : await guild.members.fetch().catch((err) => {
-          console.error('[TOPS MEMBERS FETCH]', err);
-          return null;
-        });
-
+  const members = guild.members.cache.size > 1 ? guild.members.cache : await guild.members.fetch().catch(() => null);
   const data = loadData();
   const list = [];
 
@@ -332,7 +374,7 @@ async function syncTopsBoard(guild, config) {
     ? top3
         .map((item, i) => {
           const medal = i === 0 ? '🥇' : i === 1 ? '🥈' : '🥉';
-          const status = item.totalPercent >= target ? '🟩' : '🟥';
+          const status = percentToEmoji(item.totalPercent, target);
           return `${medal} <@${item.id}> — **${item.points} pkt** (${item.totalPercent}% ${status})`;
         })
         .join('\n')
@@ -349,6 +391,36 @@ async function syncTopsBoard(guild, config) {
   const botMsg = msgs?.find((m) => m.author.id === guild.client.user.id);
   if (botMsg) await botMsg.edit({ embeds: [embed] }).catch((err) => console.error('[TOPS EDIT]', err));
   else await ch.send({ embeds: [embed] }).catch((err) => console.error('[TOPS SEND]', err));
+}
+
+function syncTopsBoard(guild, config) {
+  if (!guild) return Promise.resolve();
+  topsQueue.pendingGuild = guild;
+  topsQueue.pendingConfig = config;
+
+  const flush = async () => {
+    topsQueue.timer = null;
+    if (topsQueue.running) {
+      topsQueue.pending = true;
+      return;
+    }
+    topsQueue.running = true;
+    try {
+      await syncTopsBoardNow(topsQueue.pendingGuild, topsQueue.pendingConfig);
+    } finally {
+      topsQueue.running = false;
+      if (topsQueue.pending) {
+        topsQueue.pending = false;
+        topsQueue.timer = setTimeout(flush, 500);
+      }
+    }
+  };
+
+  if (!topsQueue.timer && !topsQueue.running) {
+    return flush();
+  }
+  topsQueue.pending = true;
+  return Promise.resolve();
 }
 
 module.exports = {
